@@ -6,6 +6,32 @@ Use the root `install.sh` for installation, updates, and removal. It selects you
 user directory by default when run normally. Use `--system` for a shared binary.
 Run it as your regular user; it asks sudo only when system writes are needed.
 
+## Choose an installation source
+
+Run `./install.sh` for numbered menus: action, installation source, then scope.
+The installer checks the current directory, its Git checkout, and the installer's
+own directory for an InstallMon checkout. A generic Cargo project does not count.
+
+When a checkout is available, the source menu offers:
+
+```text
+1) Build from checkout (optimized release)
+2) Download GitHub release (detected architecture)
+3) Cancel
+```
+
+The build uses the checkout as it is, with locked dependencies. The release option
+downloads the latest published binary for the detected x86_64 or ARM64 architecture
+and selects a compatible GNU/musl asset. It does not require a local Rust toolchain.
+
+Outside a checkout, the menu offers only the release download and Cancel. If there
+is no published binary for the architecture, a checkout can still offer a source
+build. Cancellation happens before builds, downloads, or installation changes.
+
+Explicit `--source`, `--release`, `--version`, or `--binary` options skip the source
+menu. With `--yes` and no source option, a detected checkout builds locally;
+otherwise the installer downloads a release.
+
 ## From this checkout
 
 ```bash

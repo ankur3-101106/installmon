@@ -53,6 +53,9 @@ Examples:
   ./install.sh --binary ./target/release/installmon --user --yes
   ./install.sh uninstall --user --yes
 
+Without source flags, interactive installs offer the available sources. With
+--yes, a checkout builds locally; otherwise a release is downloaded.
+
 Install and update use the same flow. Uninstall removes only the selected
 installation and service; databases and other binary copies are kept.
 HELP
@@ -142,6 +145,57 @@ if [[ $original_argc -eq 0 ]] && ! "$assume_yes"; then
     choice="$(menu 'Choose an action:' 1 Install Update Uninstall Exit)"
     case "$choice" in 1) action=install ;; 2) action=update ;; 3) action=uninstall ;; 4) exit 0 ;; esac
 fi
+if [[ "$action" != uninstall ]]; then
+    # A checkout is recognized by its CLI package, not just a generic Cargo manifest.
+    is_checkout() {
+        [[ -f "$1/Cargo.toml" && -f "$1/crates/cli/Cargo.toml" ]] &&
+            grep -Eq '^name[[:space:]]*=[[:space:]]*"installmon-cli"' "$1/crates/cli/Cargo.toml"
+    }
+    if is_checkout "$PWD"; then checkout="$PWD"; fi
+    if [[ -z "$checkout" ]] && command -v git >/dev/null 2>&1; then
+        git_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+        if [[ -n "$git_root" ]] && is_checkout "$git_root"; then checkout="$git_root"; fi
+    fi
+    script_file="${BASH_SOURCE[0]:-}"
+    if [[ -z "$checkout" && -n "$script_file" && -f "$script_file" ]]; then
+        script_dir="$(cd -- "$(dirname -- "$script_file")" && pwd -P)"
+        if is_checkout "$script_dir"; then checkout="$script_dir"; fi
+    fi
+    if [[ "$mode" == auto || "$mode" == release ]]; then
+        host_architecture="$(uname -m)"
+        architecture=""
+        case "$host_architecture" in
+            x86_64|amd64) architecture=x86_64 ;;
+            aarch64|arm64) architecture=aarch64 ;;
+        esac
+    fi
+    if [[ "$mode" == auto ]]; then
+        if [[ -n "$checkout" ]]; then
+            mode=source
+            info "InstallMon checkout found: $checkout"
+            if ! "$assume_yes"; then
+                if [[ -n "$architecture" ]]; then
+                    choice="$(menu 'Choose installation source:' 1 'Build from checkout (optimized release)' "Download GitHub release ($architecture)" Cancel)"
+                    case "$choice" in 2) mode=release ;; 3) info 'Cancelled'; exit 0 ;; esac
+                else
+                    info "No published release binaries for $host_architecture; a source build is available"
+                    choice="$(menu 'Choose installation source:' 1 'Build from checkout (optimized release)' Cancel)"
+                    if [[ "$choice" == 2 ]]; then info 'Cancelled'; exit 0; fi
+                fi
+            fi
+        else
+            mode=release
+            info 'No InstallMon checkout found; use a published GitHub release'
+            [[ -n "$architecture" ]] || die "No release binary for $host_architecture; use --source from an InstallMon checkout"
+            if ! "$assume_yes"; then
+                choice="$(menu 'Choose installation source:' 1 "Download GitHub release ($architecture)" Cancel)"
+                if [[ "$choice" == 2 ]]; then info 'Cancelled'; exit 0; fi
+            fi
+        fi
+    fi
+    [[ "$mode" != source || -n "$checkout" ]] || die '--source must run from an InstallMon checkout'
+    [[ "$mode" != release || -n "$architecture" ]] || die "No release binary for $host_architecture; use --source from an InstallMon checkout"
+fi
 if [[ -z "$scope" ]]; then
     scope=user
     if [[ $EUID -eq 0 ]]; then scope=system; fi
@@ -196,25 +250,6 @@ if [[ "$action" == uninstall ]]; then
     exit 0
 fi
 
-# A checkout is recognized by its CLI package, not just a generic Cargo manifest.
-is_checkout() {
-    [[ -f "$1/Cargo.toml" && -f "$1/crates/cli/Cargo.toml" ]] &&
-        grep -Eq '^name[[:space:]]*=[[:space:]]*"installmon-cli"' "$1/crates/cli/Cargo.toml"
-}
-script_file="${BASH_SOURCE[0]:-}"
-if [[ -n "$script_file" && -f "$script_file" ]]; then
-    script_dir="$(cd -- "$(dirname -- "$script_file")" && pwd -P)"
-    if is_checkout "$script_dir"; then checkout="$script_dir"; fi
-fi
-if [[ -z "$checkout" ]] && is_checkout "$PWD"; then checkout="$PWD"; fi
-if [[ -z "$checkout" ]] && command -v git >/dev/null 2>&1; then
-    git_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
-    if [[ -n "$git_root" ]] && is_checkout "$git_root"; then checkout="$git_root"; fi
-fi
-if [[ "$mode" == auto ]]; then
-    if [[ -n "$checkout" ]]; then mode=source; else mode=release; fi
-fi
-[[ "$mode" != source || -n "$checkout" ]] || die '--source must run from an InstallMon checkout'
 info "Mode: $mode | Scope: $scope | Destination: $destination"
 if ! "$assume_yes"; then
     if ! "$with_service" && [[ "$(yes_no 'Enable background monitoring?' n)" == y ]]; then with_service=true; fi
@@ -261,7 +296,6 @@ elif [[ "$mode" == release ]]; then
     fi
     [[ "$version" == v* ]] || version="v$version"
     [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || die 'Release version must look like v1.2.3 or v1.2.3-rc.1'
-    case "$(uname -m)" in x86_64|amd64) architecture=x86_64 ;; aarch64|arm64) architecture=aarch64 ;; *) die 'Release binaries support x86_64 and aarch64' ;; esac
     libc="$(ldd --version 2>&1 || true)"
     candidates=()
     if [[ "$libc" != *musl* ]] && ! compgen -G '/lib/ld-musl-*' >/dev/null; then

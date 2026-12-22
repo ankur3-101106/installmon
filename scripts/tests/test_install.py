@@ -231,16 +231,16 @@ shutil.copyfile(asset,out)
         self.run_installer('--version','../../invalid',success=False)
         self.assertFalse(self.destination.exists())
 
-    def run_interactive(self, arguments, responses, piped=False):
+    def run_interactive(self, arguments, responses, piped=False, entry=None, cwd=None):
         import errno, fcntl, pty, select, struct, termios, time
         pid, master=pty.fork()
         if pid==0:
-            environment=dict(self.env,CI='',NON_INTERACTIVE='false')
-            os.chdir(self.root)
+            environment=dict(self.env,CI='',NON_INTERACTIVE='false',FIXTURE_INSTALLER=str(entry or ROOT/'install.sh'))
+            os.chdir(cwd or self.root)
             if piped:
                 command=['bash','-c','cat "$FIXTURE_INSTALLER" | bash -s -- "$@"','fixture',*arguments]
             else:
-                command=['bash',str(ROOT/'install.sh'),*arguments]
+                command=['bash',str(entry or ROOT/'install.sh'),*arguments]
             os.execvpe('bash',command,environment)
         fcntl.ioctl(master,termios.TIOCSWINSZ,struct.pack('HHHH',24,100,0,0))
         output=bytearray();sent=0;offset=0;exited=False
@@ -281,7 +281,7 @@ shutil.copyfile(asset,out)
     @unittest.skipIf(os.geteuid()==0,'Interactive fixture uses unprivileged user scope')
     def test_numbered_install_retries_invalid_choices_and_confirmations(self):
         output=self.run_interactive([], [('Choose a number','install'),('Choose a number',''),
-                                         ('Choose a number','user'),('Choose a number','1'),
+                                         ('Choose a number',''),('Choose a number','user'),('Choose a number','1'),
                                          ('Enable background monitoring?','maybe'),
                                          ('Enable background monitoring?','no'),('Proceed?','yes')])
         self.assertIn('Enter a number from 1 to 4.',output)
@@ -295,7 +295,7 @@ shutil.copyfile(asset,out)
         destination=self.root/'home/.local/bin/installmon'
         destination.parent.mkdir(parents=True)
         destination.write_text('old copy')
-        self.run_interactive([], [('Choose a number','2'),('Choose a number',''),
+        self.run_interactive([], [('Choose a number','2'),('Choose a number',''),('Choose a number',''),
                                   ('Enable background monitoring?',''),('Proceed?','')])
         self.assertEqual(destination.read_bytes(),self.binary.read_bytes())
         self.assertEqual(self.actions(),[])
@@ -331,6 +331,92 @@ shutil.copyfile(asset,out)
                                   ('Remove this installation?','YES')])
         self.assertFalse(destination.exists())
         self.assertEqual(self.actions(),[['service','uninstall']])
+
+    def test_checkout_can_select_architecture_matched_github_release(self):
+        executable(self.root/'tools/uname', '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo aarch64;; esac\n')
+        self.asset('installmon-v9.0.0-aarch64-unknown-linux-gnu.tar.gz')
+        output=self.run_interactive([self.scope,'--bin-dir',str(self.destination.parent)],
+                                    [('Choose a number','2'),('Enable background monitoring?','n'),('Proceed?','y')])
+        self.assertIn('Build from checkout (optimized release)',output)
+        self.assertIn('Download GitHub release (aarch64)',output)
+        self.assertIn('installmon-v9.0.0-aarch64-unknown-linux-gnu.tar.gz',(self.root/'requests').read_text())
+        self.assertFalse((self.root/'cargo-called').exists())
+        self.assertEqual(self.destination.read_bytes(),self.binary.read_bytes())
+
+    def test_outside_checkout_offers_only_release_and_cancel(self):
+        entry=self.root/'downloaded-install.sh';entry.write_text((ROOT/'install.sh').read_text())
+        # A generic Rust project is not an InstallMon source checkout.
+        (self.root/'Cargo.toml').write_text('[workspace]\n')
+        self.asset('installmon-v9.0.0-x86_64-unknown-linux-musl.tar.gz')
+        output=self.run_interactive([self.scope,'--bin-dir',str(self.destination.parent)],
+                                    [('Choose a number','1'),('Enable background monitoring?','n'),('Proceed?','y')],entry=entry)
+        self.assertIn('No InstallMon checkout found',output)
+        self.assertIn('Download GitHub release (x86_64)',output)
+        self.assertNotIn('Build from checkout',output)
+        self.assertFalse((self.root/'cargo-called').exists())
+        self.assertEqual(self.destination.read_bytes(),self.binary.read_bytes())
+
+    def test_unattended_outside_checkout_defaults_to_release(self):
+        entry=self.root/'downloaded-install.sh';entry.write_text((ROOT/'install.sh').read_text())
+        self.asset('installmon-v9.0.0-x86_64-unknown-linux-gnu.tar.gz')
+        self.run_installer(entry=entry)
+        self.assertFalse((self.root/'cargo-called').exists())
+        self.assertIn('/releases/latest',(self.root/'requests').read_text())
+        self.assertEqual(self.destination.read_bytes(),self.binary.read_bytes())
+
+    def test_piped_script_detects_checkout_from_nested_directory(self):
+        checkout=self.root/'repo';nested=checkout/'crates/cli'
+        nested.mkdir(parents=True)
+        (checkout/'Cargo.toml').write_text('[workspace]\n')
+        (nested/'Cargo.toml').write_text('[package]\nname = "installmon-cli"\n')
+        executable(self.root/'tools/git', '#!/bin/sh\nprintf "%s/repo\\n" "$FIXTURE_ROOT"\n')
+        output=self.run_interactive([self.scope,'--bin-dir',str(self.destination.parent)],
+                                    [('Choose a number','1'),('Enable background monitoring?','n'),('Proceed?','y')],
+                                    piped=True,cwd=nested)
+        self.assertIn(str(checkout),output)
+        self.assertIn('--manifest-path '+str(checkout/'Cargo.toml'),(self.root/'cargo-called').read_text())
+        self.assertFalse((self.root/'requests').exists())
+
+    def test_source_menu_cancellation_does_not_build_or_download(self):
+        entry=self.root/'downloaded-install.sh';entry.write_text((ROOT/'install.sh').read_text())
+        for script,choice in [(ROOT/'install.sh','3'),(entry,'2')]:
+            with self.subTest(entry=script):
+                self.run_interactive([self.scope,'--bin-dir',str(self.destination.parent)],
+                                     [('Choose a number',choice)],entry=script)
+                self.assertFalse((self.root/'requests').exists())
+                self.assertFalse((self.root/'cargo-called').exists())
+                self.assertFalse(self.destination.exists())
+
+    def test_unsupported_release_architecture_still_offers_source_build(self):
+        executable(self.root/'tools/uname', '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo riscv64;; esac\n')
+        output=self.run_interactive([self.scope,'--bin-dir',str(self.destination.parent)],
+                                    [('Choose a number','1'),('Enable background monitoring?','n'),('Proceed?','y')])
+        self.assertIn('No published release binaries for riscv64',output)
+        self.assertNotIn('Download GitHub release',output)
+        self.assertTrue((self.root/'cargo-called').exists())
+        self.assertFalse((self.root/'requests').exists())
+
+    def test_unsupported_release_architecture_fails_before_network_or_replacement(self):
+        executable(self.root/'tools/uname', '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo riscv64;; esac\n')
+        self.destination.write_text('old copy')
+        result=self.run_installer('--release',success=False)
+        self.assertIn('No release binary for riscv64',result.stderr)
+        self.assertEqual(self.destination.read_text(),'old copy')
+        self.assertFalse((self.root/'requests').exists())
+
+    def test_explicit_source_flags_skip_source_menu(self):
+        output=self.run_interactive(['--source',self.scope,'--bin-dir',str(self.destination.parent)],
+                                    [('Enable background monitoring?','n'),('Proceed?','y')])
+        self.assertNotIn('Choose installation source:',output)
+        self.assertTrue((self.root/'cargo-called').exists())
+
+    def test_explicit_release_version_skips_source_menu_and_latest_api(self):
+        self.asset('installmon-v9.0.0-x86_64-unknown-linux-gnu.tar.gz')
+        output=self.run_interactive(['--version','v9.0.0',self.scope,'--bin-dir',str(self.destination.parent)],
+                                    [('Enable background monitoring?','n'),('Proceed?','y')])
+        self.assertNotIn('Choose installation source:',output)
+        self.assertFalse((self.root/'cargo-called').exists())
+        self.assertNotIn('/releases/latest',(self.root/'requests').read_text())
 
     def test_packaging_uses_existing_binary_without_modifying_it(self):
         self.env['INSTALLMON_DIST_DIR']=str(self.root/'dist')
