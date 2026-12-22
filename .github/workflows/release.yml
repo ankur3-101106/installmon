@@ -60,6 +60,18 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
 
+      - name: Verify release metadata and installer fixtures
+        env:
+          RELEASE_TAG: ${{ steps.determine-tag.outputs.tag }}
+        run: |
+          VERSION=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="installmon-cli"))')
+          test "$RELEASE_TAG" = "v$VERSION"
+          test -f "docs/releases/$RELEASE_TAG.md"
+          python3 scripts/check-docs.py
+          for script in install.sh scripts/*.sh; do bash -n "$script"; done
+          cmp <(./install.sh --help) <(./scripts/install.sh --help)
+          python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+
       - name: Verify workspace formatting
         run: cargo fmt --all -- --check
 
@@ -137,7 +149,7 @@ jobs:
 
           if [ "${{ matrix.is_static }}" = "true" ]; then
             echo "Verifying static linkage..."
-            if ! file "${BINARY_PATH}" | grep -q "statically linked"; then
+            if ! file "${BINARY_PATH}" | grep -Eq "statically linked|static-pie linked"; then
               echo "Error: Expected statically linked binary for target ${{ matrix.target }}" >&2
               exit 1
             fi
@@ -153,15 +165,8 @@ jobs:
         env:
           RELEASE_TAG: ${{ needs.pre-release-verify.outputs.release_tag }}
         run: |
+          ./scripts/build-release.sh "${{ matrix.target }}" "${RELEASE_TAG}" "${BINARY_PATH}"
           ARCHIVE_NAME="installmon-${RELEASE_TAG}-${{ matrix.archive_target }}.tar.gz"
-          mkdir -p staging
-          cp "${BINARY_PATH}" staging/installmon
-          chmod 0755 staging/installmon
-          cp README.md LICENSE CONTRIBUTING.md COMMIT.md staging/
-          cp -R docs staging/docs
-
-          tar -czf "${ARCHIVE_NAME}" -C staging installmon README.md LICENSE CONTRIBUTING.md COMMIT.md docs
-          rm -rf staging
 
           echo "ARCHIVE_NAME=${ARCHIVE_NAME}" >> "$GITHUB_ENV"
 
@@ -169,7 +174,7 @@ jobs:
         uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
         with:
           name: ${{ env.ARCHIVE_NAME }}
-          path: ${{ env.ARCHIVE_NAME }}
+          path: dist/${{ env.ARCHIVE_NAME }}
           if-no-files-found: error
 
   publish-release:
@@ -206,41 +211,9 @@ jobs:
         env:
           RELEASE_TAG: ${{ needs.pre-release-verify.outputs.release_tag }}
         run: |
-          cat <<EOF > release-dist/RELEASE_NOTES.md
-          ## InstallMon ${RELEASE_TAG}
-
-          InstallMon is a Linux-native software installation monitoring and provenance tracking system written in Rust.
-
-          ### What's New & Highlights
-          - Four-target build matrix for x86_64 and AArch64; host smoke tests run on x86_64 GNU.
-          - Universal statically linked binaries (musl) and dynamically linked binaries (glibc).
-          - Ratatui terminal interface with Overview, Software, Sessions, Events, Health, and Service views.
-          - Autonomous continuous background daemon supporting systemd user/system services and standalone process mode.
-          - Inotify directory observation and /proc polling; complete installation provenance remains in progress.
-          - Sensitive credential, password, token, URL, and private key sanitization at ingest time.
-          - Embedded SQLite WAL-mode persistence with transactional event batching.
-
-          ### Supported Architectures & Binaries
-          - **x86_64-unknown-linux-gnu**: Standard Linux 64-bit (glibc)
-          - **x86_64-unknown-linux-musl**: Static standalone Linux 64-bit (musl)
-          - **aarch64-unknown-linux-gnu**: ARM 64-bit (glibc, Raspberry Pi 4/5, AWS Graviton)
-          - **aarch64-unknown-linux-musl**: Static standalone ARM 64-bit (musl)
-
-          ### Verification & Checksums
-          Verify archive authenticity using SHA256:
-          \`\`\`bash
-          sha256sum --check SHA256SUMS
-          \`\`\`
-
-          ### Installation
-          \`\`\`bash
-          # Download and unpack (example for x86_64 musl static):
-          curl -LO "https://github.com/ankur3-101106/installmon/releases/download/${RELEASE_TAG}/installmon-${RELEASE_TAG}-x86_64-unknown-linux-musl.tar.gz"
-          tar -xzf "installmon-${RELEASE_TAG}-x86_64-unknown-linux-musl.tar.gz"
-          chmod +x installmon
-          sudo mv installmon /usr/local/bin/installmon
-          \`\`\`
-          EOF
+          notes="docs/releases/${RELEASE_TAG}.md"
+          test -f "$notes" || { echo "Missing release notes: $notes" >&2; exit 1; }
+          cp "$notes" release-dist/RELEASE_NOTES.md
 
       - name: Create GitHub Release
         env:

@@ -36,6 +36,7 @@ installed binary may not include every command. Start with `installmon --help`.
 - [Architecture](development/architecture.md)
 - [Commit rules](../COMMIT.md)
 - [Roadmap](roadmap.md)
+- [v0.2.0 release notes](releases/v0.2.0.md)
 
 Documentation is grouped by the task, rather than by an internal component name.
 Use one guide as the main reference for each subject and link to it from others.

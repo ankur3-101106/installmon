@@ -7,7 +7,7 @@ use uuid::Uuid;
 #[derive(Parser, Debug)]
 #[command(
     name = "installmon",
-    version = "0.1.0",
+    version,
     about = "InstallMon - Linux Software Installation Monitoring & Auditing",
     long_about = "Lightweight, Linux-native software installation monitoring and auditing system.\n\
                   Tracks how software enters, gets installed, and changes within a Linux environment."
