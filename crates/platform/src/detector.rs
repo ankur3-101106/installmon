@@ -89,7 +89,7 @@ pub fn detect_platform_capabilities() -> PlatformCapabilities {
         },
         description: "High-performance system-wide filesystem activity monitoring".to_string(),
         details: if is_root {
-            Some("Privileged filesystem notifications enabled".to_string())
+            Some("Host supports fanotify group creation; collector not implemented".to_string())
         } else {
             Some("Requires CAP_SYS_ADMIN for system-wide fanotify".to_string())
         },
@@ -109,22 +109,10 @@ pub fn detect_platform_capabilities() -> PlatformCapabilities {
         ),
     });
 
-    // Determine active backends by negotiation
-    let active_process_backend = if btf_supported && is_root {
-        "ebpf".to_string()
-    } else if audit_supported && is_root {
-        "audit".to_string()
-    } else {
-        "procfs".to_string()
-    };
-
-    let active_filesystem_backend = if fanotify_supported && is_root {
-        "fanotify".to_string()
-    } else if inotify_supported {
-        "inotify".to_string()
-    } else {
-        "none".to_string()
-    };
+    // Select only collectors implemented by this build. Kernel probes describe
+    // host capabilities; they do not mean an eBPF/audit/fanotify collector exists.
+    let (active_process_backend, active_filesystem_backend) =
+        implemented_backends(procfs_supported, inotify_supported);
 
     PlatformCapabilities {
         probed_at: Utc::now(),
@@ -147,6 +135,13 @@ pub fn detect_platform_capabilities() -> PlatformCapabilities {
         active_filesystem_backend,
         backends,
     }
+}
+
+fn implemented_backends(procfs: bool, inotify: bool) -> (String, String) {
+    (
+        if procfs { "procfs" } else { "none" }.to_string(),
+        if inotify { "inotify" } else { "none" }.to_string(),
+    )
 }
 
 /// Detect OS distribution identity by parsing standard `/etc/os-release` or `/usr/lib/os-release`.
@@ -278,6 +273,17 @@ fn probe_fanotify_support(is_root: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_only_implemented_collectors_are_selected() {
+        for procfs in [false, true] {
+            for inotify in [false, true] {
+                let (process, filesystem) = implemented_backends(procfs, inotify);
+                assert_eq!(process, if procfs { "procfs" } else { "none" });
+                assert_eq!(filesystem, if inotify { "inotify" } else { "none" });
+            }
+        }
+    }
 
     #[test]
     fn test_detect_platform_capabilities() {
