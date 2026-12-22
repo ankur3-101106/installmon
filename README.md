@@ -77,7 +77,7 @@ InstallMon includes an interactive terminal user interface built with [Ratatui](
 - **🛡️ Ingest-Time Secret Sanitization**: Built-in credential scrubber that redacts passwords, tokens, API keys, HTTP Authorization headers, URL credentials, and private keys before records touch disk.
 - **🔗 Session Correlation & Provenance**: Automatically links initiating commands, process ancestry (PID/PPID/UID/EUID), and filesystem mutations into structured installation sessions.
 - **🖥️ Interactive Terminal UI (TUI)**: Rich Ratatui interface with 6 tabs (Dashboard, Software, Sessions, Events, Audit, Service) and direct background daemon management.
-- **💻 12-Subcommand CLI with JSON Output**: Formatted terminal tables or machine-readable JSON (`--json`) across all inspection, querying, and export commands.
+- **💻 13-Subcommand CLI with JSON Output**: Formatted terminal tables or machine-readable JSON (`--json`) across all inspection, querying, and export commands.
 - **🗄️ Zero-Config Embedded SQLite (WAL Mode)**: Thread-safe local persistence with Write-Ahead Logging, automated schema migrations (`v1`), and integrity auditing.
 - **📦 Universal Static Binaries**: Self-contained `musl` binaries for `x86_64` and `aarch64` with zero dynamic library dependencies.
 
@@ -162,7 +162,7 @@ Detailed technical guides, command specifications, and architectural documentati
 | Guide | Description |
 | :--- | :--- |
 | [📦 **Installation & Lifecycle Guide**](docs/installation/guide.md) | Single-command installer, prebuilt archives, checksums, building from source, systemd setup, and uninstallation. |
-| [💻 **CLI Command Reference**](docs/cli/reference.md) | Complete reference for all 12 subcommands, global options, arguments, syntax, and JSON output formats. |
+| [💻 **CLI Command Reference**](docs/cli/reference.md) | Complete reference for all 13 subcommands, global options, arguments, syntax, and JSON output formats. |
 | [🖥️ **Terminal User Interface (TUI) Guide**](docs/tui/guide.md) | Ratatui terminal dashboard walkthrough, 6 views, keyboard navigation, and centralized service control. |
 | [🏗️ **Architecture Overview**](docs/architecture/overview.md) | Ingestion pipeline breakdown, event normalization, session correlation, and Cargo workspace structure. |
 | [🗄️ **Database Schema Specification**](docs/database/schema.md) | Entity-relationship diagrams, SQLite WAL configuration, pragmas, schema migrations, and maintenance. |

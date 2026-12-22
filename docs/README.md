@@ -24,7 +24,7 @@ flowchart TD
     D_Inst --> D_CLI["CLI Reference<br/>(docs/cli/reference.md)"]
     D_CLI --> D_TUI["TUI Guide<br/>(docs/tui/guide.md)"]
 
-    Path2 --> D_Daemon["Service Management & systemd<br/>(docs/installation/guide.md#service-setup)"]
+    Path2 --> D_Daemon["Service Management & systemd<br/>(docs/installation/guide.md#4-running-as-a-user-vs-system-service)"]
     D_Daemon --> D_Compat["Compatibility Matrix<br/>(docs/compatibility/matrix.md)"]
     D_Compat --> D_Trouble["Troubleshooting & FAQ<br/>(docs/troubleshooting/faq.md)"]
 
@@ -43,7 +43,7 @@ flowchart TD
 | Section | Document | Description | Target Audience |
 | :--- | :--- | :--- | :--- |
 | **Getting Started** | [📦 Installation & Lifecycle](installation/guide.md) | Single-command installer, prebuilt archives, checksums, user vs systemd daemon setup, and uninstallation. | All Users |
-| **Interfaces** | [💻 CLI Command Reference](cli/reference.md) | Syntax, options, examples, and JSON output formats for all 12 CLI subcommands. | Users, Automation Scripts |
+| **Interfaces** | [💻 CLI Command Reference](cli/reference.md) | Syntax, options, examples, and JSON output formats for all 13 CLI subcommands. | Users, Automation Scripts |
 | **Interfaces** | [🖥️ Terminal UI (TUI) Guide](tui/guide.md) | Ratatui terminal dashboard, 6 views, keyboard shortcuts, and centralized service management. | Interactive Users |
 | **System Design** | [🏗️ Architecture Overview](architecture/overview.md) | Pipeline breakdown, event normalization, session correlation, and Cargo workspace crate roles. | Architects, Developers |
 | **Storage** | [🗄️ Database & Schema](database/schema.md) | Embedded SQLite in WAL mode, ER diagrams, versioned migrations, retention, and maintenance. | Operators, Developers |

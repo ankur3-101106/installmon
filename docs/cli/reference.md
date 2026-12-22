@@ -2,7 +2,7 @@
 
 [InstallMon](../../README.md) > [Documentation Hub](../README.md) > CLI Command Reference
 
-`installmon` provides a command-line interface with 12 specialized subcommands for monitoring, querying, auditing, and managing software installation provenance. Every querying command supports structured `--json` output for automation and pipeline integration.
+`installmon` provides a command-line interface with 13 specialized subcommands for monitoring, querying, auditing, and managing software installation provenance. Every querying command supports structured `--json` output for automation and pipeline integration.
 
 ---
 
@@ -79,20 +79,23 @@ The following flags and options are available across all subcommands:
 
   ```json
   {
-    "scope": "User",
+    "status": "operational",
+    "scope": "user",
+    "is_root": false,
     "database_path": "/home/user/.local/share/installmon/installmon.db",
-    "host_distribution": "Debian GNU/Linux",
-    "kernel_release": "6.8.0-45-generic",
-    "architecture": "x86_64",
-    "environment": "bare_metal",
-    "active_backends": {
-      "process": "procfs",
-      "filesystem": "inotify"
-    },
     "counts": {
       "events": 42,
       "sessions": 3,
       "software": 18
+    },
+    "platform": {
+      "os": "Debian GNU/Linux",
+      "kernel": "6.8.0-45-generic",
+      "arch": "x86_64",
+      "init": "systemd",
+      "environment": "bare_metal",
+      "active_process_backend": "procfs",
+      "active_filesystem_backend": "inotify"
     }
   }
   ```

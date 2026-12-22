@@ -11,12 +11,12 @@ InstallMon is distributed as universal, standalone Linux executables with zero e
 InstallMon provides a single interactive script that handles **installation, updates, system diagnostics, and uninstallation**:
 
 - Detects CPU architecture (`x86_64`, `aarch64`) and environment (Bare-metal, WSL2, Docker).
-- Detects host distribution and C library (`glibc` or `musl`).
+- Detects host distribution, init system (`systemd`, `OpenRC`, `runit`), and C library (`glibc` or `musl`).
 - Prompts for installation scope:
   - **User Mode (`~/.local/bin`)**: Recommended, requires no root or `sudo` permissions.
   - **System Mode (`/usr/local/bin`)**: System-wide installation for all users.
 - Prompts to configure the continuous background daemon.
-- Downloads the appropriate static binary from GitHub Releases and verifies its cryptographic SHA-256 checksum.
+- Downloads the host-matching release binary (`gnu` on `glibc` hosts with automatic `musl` static fallback, or static `musl`), verifies its cryptographic SHA-256 checksum, and confirms binary execution before installing.
 
 ### Run with a Single Command:
 ```bash

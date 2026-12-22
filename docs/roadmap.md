@@ -14,9 +14,9 @@ The following components are implemented, fully tested, and actively utilized:
 - [x] **Ingest-Time Argument Sanitizer**: Regex and token-aware credential scrubber that redacts flags (`--password`, `--token`, `--api-key`), inline secrets (`--password=SECRET`), HTTP Authorization headers, URL credentials, and PEM private keys.
 - [x] **Inotify Directory Monitoring**: Active filesystem mutation observation on system and user binary/configuration paths.
 - [x] **Procfs Process Polling**: Periodic 800ms `/proc` scanning to observe installer commands (`apt`, `cargo`, `pip`, `make`, `curl`, `git clone`, `tar`).
-- [x] **Session Correlation & Classification**: Automatic grouping of processes into installation sessions with workflow pattern classification (`distribution_package`, `language_ecosystem`, `direct_download`, `source_build`, `script_execution`).
+- [x] **Session Correlation & Classification**: Automatic grouping of processes into installation sessions with workflow classification (`known_workflow`, `inferred_workflow`, `unknown_workflow`) and category tagging (`direct_download`, `distribution_package`, `language_ecosystem`, `source_build`, `git_repository`, `archive_extraction`, `script_execution`, `binary_deployment`).
 - [x] **Embedded SQLite Persistence**: Zero-configuration WAL mode database with versioned schema migrations (`schema_migrations`), foreign key constraints, and 5000ms busy timeout handling.
-- [x] **12-Subcommand CLI**: Full suite of querying, scanning, auditing, and export commands with `--json` output across all commands.
+- [x] **13-Subcommand CLI**: Full suite of querying, scanning, auditing, and export commands with `--json` output across all commands.
 - [x] **Interactive Ratatui TUI**: Single-pane-of-glass terminal interface featuring 6 tabs: Dashboard, Software, Sessions, Events, Audit, and Service.
 - [x] **Autonomous Daemon Service**: Background monitoring supporting `systemd --user`, systemd system units, and standalone detached process mode.
 - [x] **Multi-Architecture Release Pipeline**: Automated GitHub Actions CI/CD building static `musl` binaries for `x86_64` and `aarch64` with SHA-256 checksums.

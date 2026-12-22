@@ -38,7 +38,7 @@ InstallMon applies 5 distinct redaction passes across argument vectors:
 
 | Target Pattern | Examples Detected | Redacted Output |
 | :--- | :--- | :--- |
-| **Separate Flag Values** | `--password secret`, `-p 12345`, `--token abc`, `--api-key key`, `--auth creds`, `--secret val`, `--private-key path`, `-u user:pass` | `--password [REDACTED]`, `--token [REDACTED]` |
+| **Separate Flag Values** | `--password secret`, `--pass secret`, `--token abc`, `--api-key key`, `--auth creds`, `--secret val`, `--private-key path`, `-u user:pass` | `--password [REDACTED]`, `--token [REDACTED]` |
 | **Inline Flag Arguments** | `--password=secret`, `--token=abc`, `--secret=xyz`, `--api-key=123` | `--password=[REDACTED]`, `--token=[REDACTED]` |
 | **Embedded URL Credentials** | `https://user:password@host/repo.git`, `http://token@domain.com` | `https://user:[REDACTED]@host/repo.git` |
 | **HTTP Authorization Headers** | `Authorization: Bearer <token>`, `Authorization: Basic <base64>` | `Authorization: Bearer [REDACTED]` |

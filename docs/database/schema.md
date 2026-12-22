@@ -107,10 +107,13 @@ erDiagram
         string session_id FK
         int pid
         int ppid
+        int uid
+        int euid
         string executable_path
-        string command_line
+        string arguments_json
+        string working_directory
         string started_at
-        string ended_at
+        string exited_at
         int exit_code
     }
 
@@ -118,17 +121,21 @@ erDiagram
         string id PK
         string session_id FK
         string source_type
-        string uri
-        string reference
+        string url
+        string git_commit
+        string git_branch
+        string checksum
+        string recorded_at
     }
 
     EVIDENCE {
         string id PK
         string session_id FK
-        string evidence_type
+        string timestamp
+        string category
         string description
-        string payload_json
-        string captured_at
+        string raw_data_json
+        string confidence
     }
 ```
 
@@ -176,7 +183,7 @@ CREATE TABLE schema_migrations (
 ```
 
 - **Migration v1**: Initializes core tables: `monitoring_capabilities`, `sessions`, `processes`, `events`, `software`, `installations`, `artifacts`, `sources`, and `evidence`.
-- **Indexes**: Includes performance indexes on `events(timestamp)`, `events(session_id)`, `events(event_type)`, `events(target_path)`, `processes(pid)`, `artifacts(path)`, `software(name)`, and `sessions(status)`.
+- **Indexes**: Includes performance indexes on `events(timestamp)`, `events(session_id)`, `events(event_type)`, `events(target_path)`, `processes(pid)`, `processes(session_id)`, `artifacts(path)`, `software(name)`, and `sessions(status)`.
 
 ---
 

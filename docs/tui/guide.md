@@ -58,8 +58,8 @@ The interface is organized into 6 tabs, accessible via keys `1` through `6` or `
 
 ### 3. Sessions View (`Tab 3`)
 - **Purpose**: Inspection of recorded installation workflows.
-- **Columns**: `Session ID`, `Classification` (`distribution_package`, `language_ecosystem`, `direct_download`, `source_build`, `script_execution`), `Root PID`, `Scope`, and `Status`.
-- **Details**: Highlights the initiating command line and active user context.
+- **Columns**: `Session ID`, `Started At`, `Status`, `Scope`, `Classification` (`known_workflow`, `inferred_workflow`, `unknown_workflow`), `Confidence`, and `Initiating Command`.
+- **Details**: The lower details drawer displays the full session ID, initiating command, installer identity, recorded filesystem artifacts, and supporting evidence items.
 
 ### 4. Events View (`Tab 4`)
 - **Purpose**: Low-level stream of normalized lifecycle events.
