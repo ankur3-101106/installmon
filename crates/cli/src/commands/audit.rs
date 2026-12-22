@@ -1,7 +1,7 @@
 use anyhow::Result;
 use serde_json::json;
 
-use installmon_database::Database;
+use installmon_database::{BinaryStatus, Database};
 
 pub fn execute(db: &Database, is_json: bool) -> Result<()> {
     let mut warnings = Vec::new();
@@ -17,19 +17,25 @@ pub fn execute(db: &Database, is_json: bool) -> Result<()> {
     };
 
     // 2. Audit Tracked Software Executables on Disk
-    let software = db.get_all_software().unwrap_or_default();
+    let software = db.get_all_software()?;
     let mut missing_binaries = 0;
+    let mut unverifiable_binaries = 0;
     for sw in &software {
-        if let Some(ref path) = sw.primary_binary_path {
-            if !path.exists() {
-                missing_binaries += 1;
-                warnings.push(format!(
-                    "Binary missing on disk: {} ({})",
-                    sw.name,
-                    path.display()
-                ));
-            }
+        let status = sw.binary_status();
+        match status {
+            BinaryStatus::Present => continue,
+            BinaryStatus::Missing => missing_binaries += 1,
+            _ => unverifiable_binaries += 1,
         }
+        warnings.push(format!(
+            "Binary {} on disk: {} ({})",
+            status,
+            sw.name,
+            sw.primary_binary_path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "no recorded path".into())
+        ));
     }
 
     // 3. Audit Sessions for Interrupted / Orphaned states
@@ -58,6 +64,7 @@ pub fn execute(db: &Database, is_json: bool) -> Result<()> {
             "metrics": {
                 "total_software_audited": software.len(),
                 "missing_binaries": missing_binaries,
+                "unverifiable_binaries": unverifiable_binaries,
                 "unclassified_sessions": unclassified_sessions,
                 "active_or_interrupted_sessions": active_or_interrupted,
             },
@@ -69,6 +76,7 @@ pub fn execute(db: &Database, is_json: bool) -> Result<()> {
         println!("Database Integrity  : {}", integrity_status);
         println!("Software Audited    : {}", software.len());
         println!("Missing Binaries    : {}", missing_binaries);
+        println!("Unverifiable     : {}", unverifiable_binaries);
         println!("Unclassified Flows  : {}", unclassified_sessions);
         println!("Pending Sessions    : {}", active_or_interrupted);
         println!("------------------------------------------------");

@@ -37,6 +37,7 @@ pub fn execute(db: &Database, is_json: bool, software_query: &str) -> Result<()>
     if is_json {
         let out = json!({
             "software": sw,
+            "binary_status": sw.binary_status(),
             "installations": session_details,
         });
         println!("{}", serde_json::to_string_pretty(&out)?);
@@ -47,6 +48,7 @@ pub fn execute(db: &Database, is_json: bool, software_query: &str) -> Result<()>
             println!("Display Name     : {}", disp);
         }
         println!("Scope            : {}", sw.scope);
+        println!("Binary Status    : {}", sw.binary_status());
         println!("Discovered At    : {}", sw.discovered_at);
         println!("Last Seen At     : {}", sw.last_seen_at);
         if let Some(ref bin) = sw.primary_binary_path {

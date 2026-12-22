@@ -10,7 +10,7 @@ pub mod daemon;
 pub mod logging;
 
 mod args;
-pub use args::{Cli, Commands, ServiceAction};
+pub use args::{Cli, Commands, ServiceAction, SoftwareAction};
 
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
@@ -41,8 +41,11 @@ pub fn run() -> Result<()> {
         Commands::Capabilities => {
             commands::capabilities::execute(&db, cli.json)?;
         }
-        Commands::List => {
-            commands::software::execute(&db, cli.json)?;
+        Commands::List { missing } => {
+            commands::software::execute(&db, cli.json, missing)?;
+        }
+        Commands::Software { action } => {
+            commands::software::manage(&db, cli.json, action)?;
         }
         Commands::Scan { directories } => {
             commands::scan::execute(&db, cli.json, directories)?;

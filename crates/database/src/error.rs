@@ -17,6 +17,9 @@ pub enum DatabaseError {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
+    #[error("Cannot change inventory: {0}")]
+    InvalidOperation(String),
+
     #[error("Record not found: {0}")]
     NotFound(String),
 }

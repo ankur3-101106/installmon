@@ -11,9 +11,9 @@ use installmon_core::event::{
 use installmon_core::provenance::{InstallationScope, WorkflowClassification};
 use installmon_platform::{database_path, ensure_parent_dir_exists};
 
-use crate::error::DatabaseResult;
+use crate::error::{DatabaseError, DatabaseResult};
 use crate::models::{
-    ArtifactRecord, EvidenceRecord, InstallationRecord, SessionRecord, SoftwareRecord,
+    ArtifactRecord, BinaryStatus, EvidenceRecord, InstallationRecord, SessionRecord, SoftwareRecord,
 };
 use crate::schema::{apply_pragmas, check_integrity, run_migrations};
 
@@ -586,6 +586,94 @@ impl Database {
         Ok(list
             .into_iter()
             .find(|s| s.name == name || s.display_name.as_deref() == Some(name)))
+    }
+
+    /// Remove only a missing inventory entry without cascading installation history.
+    pub fn forget_missing_software(&self, id: Uuid) -> DatabaseResult<()> {
+        let sw = self
+            .get_all_software()?
+            .into_iter()
+            .find(|sw| sw.id == id)
+            .ok_or_else(|| DatabaseError::NotFound(id.to_string()))?;
+        if sw.binary_status() != BinaryStatus::Missing {
+            return Err(DatabaseError::InvalidOperation(
+                "only confirmed missing paths can be forgotten".into(),
+            ));
+        }
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "DELETE FROM software WHERE id = ?1 AND primary_binary_path = ?2
+             AND NOT EXISTS (SELECT 1 FROM installations WHERE software_id = ?1)",
+            params![
+                id.to_string(),
+                sw.primary_binary_path
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().to_string())
+            ],
+        )?;
+        if changed == 0 {
+            return Err(DatabaseError::InvalidOperation(
+                "entry changed or has linked installation history; keep it or relink its path"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Correct a missing entry's path without replacing its identity or linked history.
+    pub fn relink_missing_software(&self, id: Uuid, path: &Path) -> DatabaseResult<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let mut sw = self
+            .get_all_software()?
+            .into_iter()
+            .find(|sw| sw.id == id)
+            .ok_or_else(|| DatabaseError::NotFound(id.to_string()))?;
+        if sw.binary_status() != BinaryStatus::Missing {
+            return Err(DatabaseError::InvalidOperation(
+                "only confirmed missing paths can be relinked".into(),
+            ));
+        }
+        let path = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir()?.join(path)
+        };
+        let metadata = std::fs::metadata(&path)?;
+        if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
+            return Err(DatabaseError::InvalidOperation(
+                "new path must be an executable file".into(),
+            ));
+        }
+        let old_path = sw.primary_binary_path.clone();
+        let meta = sw.metadata.as_object_mut().ok_or_else(|| {
+            DatabaseError::InvalidOperation("entry metadata is not an object".into())
+        })?;
+        let previous = meta
+            .entry("previous_binary_paths")
+            .or_insert_with(|| serde_json::json!([]));
+        let previous = previous.as_array_mut().ok_or_else(|| {
+            DatabaseError::InvalidOperation("previous path history is not an array".into())
+        })?;
+        previous.push(serde_json::json!({"path": old_path, "relinked_at": Utc::now()}));
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "UPDATE software SET primary_binary_path = ?1, last_seen_at = ?2, metadata_json = ?3
+             WHERE id = ?4 AND primary_binary_path = ?5
+             AND NOT EXISTS (SELECT 1 FROM software WHERE primary_binary_path = ?1 AND id <> ?4)",
+            params![
+                path.to_string_lossy(),
+                Utc::now().to_rfc3339(),
+                serde_json::to_string(&sw.metadata)?,
+                id.to_string(),
+                old_path.as_ref().map(|p| p.to_string_lossy().to_string())
+            ],
+        )?;
+        if changed == 0 {
+            return Err(DatabaseError::InvalidOperation(
+                "entry changed or destination is already tracked".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub fn count_software(&self) -> DatabaseResult<usize> {

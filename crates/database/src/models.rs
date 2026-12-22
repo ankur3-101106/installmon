@@ -50,6 +50,42 @@ pub struct SoftwareRecord {
     pub metadata: serde_json::Value,
 }
 
+/// Current accessibility of the recorded path; not a persisted installation state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BinaryStatus {
+    Present,
+    Missing,
+    Inaccessible,
+    Unknown,
+}
+
+impl std::fmt::Display for BinaryStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Present => "present",
+            Self::Missing => "missing",
+            Self::Inaccessible => "inaccessible",
+            Self::Unknown => "unknown",
+        })
+    }
+}
+
+impl SoftwareRecord {
+    pub fn binary_status(&self) -> BinaryStatus {
+        let Some(path) = &self.primary_binary_path else {
+            return BinaryStatus::Unknown;
+        };
+        match std::fs::metadata(path) {
+            Ok(_) => BinaryStatus::Present,
+            Err(error) if matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR)) => {
+                BinaryStatus::Missing
+            }
+            Err(_) => BinaryStatus::Inaccessible,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstallationRecord {
     pub id: Uuid,

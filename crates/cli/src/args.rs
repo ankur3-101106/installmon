@@ -53,7 +53,17 @@ pub enum Commands {
     Capabilities,
 
     /// List tracked software installations
-    List,
+    List {
+        /// Show only entries whose recorded binary path is missing
+        #[arg(long)]
+        missing: bool,
+    },
+
+    /// Manage stale software inventory entries (keep, relink, or forget)
+    Software {
+        #[command(subcommand)]
+        action: SoftwareAction,
+    },
 
     /// Scan system PATH and directories to discover existing software binaries
     Scan {
@@ -127,6 +137,27 @@ pub enum Commands {
     Service {
         #[command(subcommand)]
         action: Option<ServiceAction>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SoftwareAction {
+    /// Show missing entries; keeping them requires no action
+    Missing,
+    /// Point a missing entry at an existing executable, preserving history
+    Relink {
+        /// Exact software name or UUID
+        software: String,
+        /// Replacement executable path
+        path: PathBuf,
+    },
+    /// Forget a missing entry with no linked installations (never removes files)
+    Forget {
+        /// Exact software name or UUID
+        software: String,
+        /// Confirm removing this inventory record; otherwise preview only
+        #[arg(long)]
+        yes: bool,
     },
 }
 
