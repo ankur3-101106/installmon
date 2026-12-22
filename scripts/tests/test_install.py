@@ -119,9 +119,12 @@ shutil.copyfile(asset,out)
         self.assertFalse((self.root/'requests').exists())
 
     def test_binary_update_replaces_a_running_executable_atomically(self):
-        shutil.copyfile(shutil.which('sleep'),self.destination);self.destination.chmod(0o755)
-        # Multicall coreutils dispatch on argv[0], even when the file is renamed.
-        process=subprocess.Popen(['sleep','30'],executable=str(self.destination))
+        # Use a real standalone executable: some coreutils builds dispatch using
+        # /proc/self/exe and reject a renamed sleep even with the original argv[0].
+        subprocess.run(['cc','-x','c','-o',str(self.destination),'-'],
+                       input='#include <unistd.h>\nint main(void) { sleep(30); return 0; }\n',
+                       text=True,capture_output=True,check=True,timeout=15)
+        process=subprocess.Popen([str(self.destination)])
         self.addCleanup(lambda: process.poll() is None and process.terminate())
         try:
             self.run_installer('update','--binary',str(self.binary))
