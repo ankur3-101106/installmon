@@ -184,10 +184,7 @@ pub fn run_daemon(is_system: bool, db: &Database) -> Result<()> {
                                 }
 
                                 // Auto-register new executable software in bin directories
-                                if is_exec
-                                    && (dir.ends_with("bin")
-                                        || dir.to_string_lossy().contains("bin"))
-                                {
+                                if is_exec && dir.ends_with("bin") {
                                     let sw_name = filename.to_string();
                                     if let Ok(None) = db.get_software_by_name(&sw_name) {
                                         let sw = SoftwareRecord {

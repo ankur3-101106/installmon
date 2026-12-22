@@ -176,7 +176,7 @@ pub fn run() -> Result<()> {
         .unwrap_or_else(|| database_path(is_system));
 
     if cli.tui || matches!(cli.command, Some(Commands::Tui)) || cli.command.is_none() {
-        return installmon_tui::run_tui(db);
+        return installmon_tui::run_tui_with_scope(db, is_system);
     }
 
     match cli.command.unwrap() {

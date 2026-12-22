@@ -18,13 +18,20 @@ use app::App;
 use installmon_database::Database;
 
 pub fn run_tui(db: Database) -> Result<()> {
+    run_tui_app(App::new(db))
+}
+
+pub fn run_tui_with_scope(db: Database, is_system: bool) -> Result<()> {
+    run_tui_app(App::with_scope(db, is_system))
+}
+
+fn run_tui_app(mut app: App) -> Result<()> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
-    let mut app = App::new(db);
     app.refresh()?;
 
     let res = run_loop(&mut terminal, &mut app);

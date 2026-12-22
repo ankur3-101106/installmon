@@ -131,6 +131,42 @@ pub fn has_systemctl() -> bool {
         .unwrap_or(false)
 }
 
+/// Detects whether systemd is actively running as PID 1 and `systemctl` is usable.
+pub fn is_systemd_active() -> bool {
+    Path::new("/run/systemd/system").exists() && has_systemctl()
+}
+
+fn systemctl_cmd(is_system: bool) -> Command {
+    let mut cmd = Command::new("systemctl");
+    if !is_system {
+        cmd.arg("--user");
+    }
+    cmd
+}
+
+fn run_systemctl(is_system: bool, args: &[&str]) -> Result<()> {
+    let output = systemctl_cmd(is_system)
+        .args(args)
+        .output()
+        .with_context(|| format!("Failed to execute systemctl {}", args.join(" ")))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let detail = if !stderr.is_empty() { stderr } else { stdout };
+        bail!(
+            "systemctl {} failed{}",
+            args.join(" "),
+            if detail.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", detail)
+            }
+        )
+    }
+}
+
 /// Returns the systemd unit file content.
 pub fn generate_unit_file(is_system: bool, binary_path: &Path) -> String {
     let mode_flag = if is_system { "--system " } else { "" };
@@ -165,13 +201,13 @@ pub fn generate_unit_file(is_system: bool, binary_path: &Path) -> String {
 pub fn get_service_status(is_system: bool) -> ServiceStatusInfo {
     let unit_path = unit_file_path(is_system);
     let log_path = daemon_log_path(is_system);
-    let is_systemd = has_systemctl();
-    let service_type = if is_system {
-        ServiceType::SystemdSystem
-    } else if is_systemd {
-        ServiceType::SystemdUser
-    } else {
+    let is_systemd = is_systemd_active();
+    let service_type = if !is_systemd {
         ServiceType::Standalone
+    } else if is_system {
+        ServiceType::SystemdSystem
+    } else {
+        ServiceType::SystemdUser
     };
 
     let unit_exists = unit_path.exists();
@@ -287,70 +323,39 @@ pub fn get_service_status(is_system: bool) -> ServiceStatusInfo {
 
 /// Automatically install the service unit file, reload systemd, enable, and start it.
 pub fn install_and_start_service(is_system: bool) -> Result<String> {
-    let current_exe =
-        env::current_exe().context("Failed to determine path to current executable")?;
-    let unit_path = unit_file_path(is_system);
-    ensure_parent_dir_exists(&unit_path)?;
+    if is_systemd_active() {
+        let current_exe =
+            env::current_exe().context("Failed to determine path to current executable")?;
+        let unit_path = unit_file_path(is_system);
+        ensure_parent_dir_exists(&unit_path)?;
 
-    let unit_content = generate_unit_file(is_system, &current_exe);
-    fs::write(&unit_path, unit_content)
-        .with_context(|| format!("Failed to write service unit to {}", unit_path.display()))?;
+        let unit_content = generate_unit_file(is_system, &current_exe);
+        fs::write(&unit_path, unit_content)
+            .with_context(|| format!("Failed to write service unit to {}", unit_path.display()))?;
 
-    if has_systemctl() {
-        // systemctl daemon-reload
-        let mut reload_cmd = Command::new("systemctl");
-        if !is_system {
-            reload_cmd.arg("--user");
-        }
-        reload_cmd.arg("daemon-reload");
-        let _ = reload_cmd.status();
+        run_systemctl(is_system, &["daemon-reload"])?;
+        run_systemctl(is_system, &["enable", "installmon"])?;
+        run_systemctl(is_system, &["start", "installmon"])?;
 
-        // systemctl enable installmon
-        let mut enable_cmd = Command::new("systemctl");
-        if !is_system {
-            enable_cmd.arg("--user");
-        }
-        enable_cmd.args(["enable", "installmon"]);
-        let _ = enable_cmd.status();
-
-        // systemctl start installmon
-        let mut start_cmd = Command::new("systemctl");
-        if !is_system {
-            start_cmd.arg("--user");
-        }
-        start_cmd.args(["start", "installmon"]);
-        let output = start_cmd
-            .output()
-            .context("Failed to execute systemctl start")?;
-        if output.status.success() {
-            return Ok(format!(
-                "Successfully installed and started InstallMon service via systemd ({})",
-                unit_path.display()
-            ));
-        }
+        return Ok(format!(
+            "Successfully installed, enabled, and started InstallMon service via systemd ({})",
+            unit_path.display()
+        ));
     }
 
-    // Fallback: spawn standalone daemon detached
+    // Non-systemd fallback: spawn standalone daemon detached
     let pid = spawn_standalone_daemon(is_system)?;
     Ok(format!(
-        "Installed unit at {} and launched background daemon (PID: {})",
-        unit_path.display(),
+        "systemd is not active; started standalone background daemon (PID: {})",
         pid
     ))
 }
 
 /// Start the background service.
 pub fn start_service(is_system: bool) -> Result<String> {
-    if has_systemctl() && unit_file_path(is_system).exists() {
-        let mut cmd = Command::new("systemctl");
-        if !is_system {
-            cmd.arg("--user");
-        }
-        cmd.args(["start", "installmon"]);
-        let output = cmd.output().context("Failed to run systemctl start")?;
-        if output.status.success() {
-            return Ok("Service started successfully via systemctl.".to_string());
-        }
+    if is_systemd_active() && unit_file_path(is_system).exists() {
+        run_systemctl(is_system, &["start", "installmon"])?;
+        return Ok("Service started successfully via systemctl.".to_string());
     }
 
     let pid = spawn_standalone_daemon(is_system)?;
@@ -362,13 +367,8 @@ pub fn start_service(is_system: bool) -> Result<String> {
 
 /// Stop the background service.
 pub fn stop_service(is_system: bool) -> Result<String> {
-    if has_systemctl() && unit_file_path(is_system).exists() {
-        let mut cmd = Command::new("systemctl");
-        if !is_system {
-            cmd.arg("--user");
-        }
-        cmd.args(["stop", "installmon"]);
-        let _ = cmd.status();
+    if is_systemd_active() && unit_file_path(is_system).exists() {
+        let _ = run_systemctl(is_system, &["stop", "installmon"]);
     }
 
     // Also stop standalone daemon if running
@@ -394,44 +394,20 @@ pub fn restart_service(is_system: bool) -> Result<String> {
 
 /// Enable systemd auto-start on boot / login.
 pub fn enable_service(is_system: bool) -> Result<String> {
-    if !has_systemctl() {
-        bail!("systemctl is not available on this platform");
+    if !is_systemd_active() {
+        bail!("systemd is not active on this platform");
     }
-    let mut cmd = Command::new("systemctl");
-    if !is_system {
-        cmd.arg("--user");
-    }
-    cmd.args(["enable", "installmon"]);
-    let output = cmd.output().context("Failed to run systemctl enable")?;
-    if output.status.success() {
-        Ok("Service enabled for automatic startup.".to_string())
-    } else {
-        bail!(
-            "Failed to enable service: {}",
-            String::from_utf8_lossy(&output.stderr)
-        )
-    }
+    run_systemctl(is_system, &["enable", "installmon"])?;
+    Ok("Service enabled for automatic startup.".to_string())
 }
 
 /// Disable systemd auto-start on boot / login.
 pub fn disable_service(is_system: bool) -> Result<String> {
-    if !has_systemctl() {
-        bail!("systemctl is not available on this platform");
+    if !is_systemd_active() {
+        bail!("systemd is not active on this platform");
     }
-    let mut cmd = Command::new("systemctl");
-    if !is_system {
-        cmd.arg("--user");
-    }
-    cmd.args(["disable", "installmon"]);
-    let output = cmd.output().context("Failed to run systemctl disable")?;
-    if output.status.success() {
-        Ok("Service disabled from automatic startup.".to_string())
-    } else {
-        bail!(
-            "Failed to disable service: {}",
-            String::from_utf8_lossy(&output.stderr)
-        )
-    }
+    run_systemctl(is_system, &["disable", "installmon"])?;
+    Ok("Service disabled from automatic startup.".to_string())
 }
 
 /// Cleanly uninstall the service unit and stop any running instance.
@@ -442,13 +418,8 @@ pub fn uninstall_service(is_system: bool) -> Result<String> {
         let _ = fs::remove_file(&unit_path);
     }
 
-    if has_systemctl() {
-        let mut cmd = Command::new("systemctl");
-        if !is_system {
-            cmd.arg("--user");
-        }
-        cmd.arg("daemon-reload");
-        let _ = cmd.status();
+    if is_systemd_active() {
+        let _ = run_systemctl(is_system, &["daemon-reload"]);
     }
 
     remove_daemon_heartbeat(is_system);

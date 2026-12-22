@@ -65,6 +65,7 @@ impl CurrentTab {
 
 pub struct App {
     pub db: Database,
+    pub is_system: bool,
     pub current_tab: CurrentTab,
     pub showing_help: bool,
 
@@ -89,9 +90,20 @@ pub struct App {
 impl App {
     pub fn new(db: Database) -> Self {
         let caps = detect_platform_capabilities();
-        let service_status = get_service_status(caps.is_root);
+        let is_system = caps.is_root;
+        Self::with_caps(db, is_system, caps)
+    }
+
+    pub fn with_scope(db: Database, is_system: bool) -> Self {
+        let caps = detect_platform_capabilities();
+        Self::with_caps(db, is_system, caps)
+    }
+
+    fn with_caps(db: Database, is_system: bool, caps: PlatformCapabilities) -> Self {
+        let service_status = get_service_status(is_system);
         Self {
             db,
+            is_system,
             current_tab: CurrentTab::Dashboard,
             showing_help: false,
             capabilities: caps,
@@ -113,7 +125,7 @@ impl App {
 
     pub fn refresh(&mut self) -> Result<()> {
         self.capabilities = detect_platform_capabilities();
-        self.service_status = get_service_status(self.capabilities.is_root);
+        self.service_status = get_service_status(self.is_system);
         self.software_list = self.db.get_all_software().unwrap_or_default();
         self.sessions_list = self.db.get_sessions(100).unwrap_or_default();
         self.events_list = self.db.get_events(100, 0, None, None).unwrap_or_default();
@@ -238,8 +250,8 @@ impl App {
     }
 
     pub fn setup_service(&mut self) {
-        let is_root = self.capabilities.is_root;
-        match install_and_start_service(is_root) {
+        let is_system = self.is_system;
+        match install_and_start_service(is_system) {
             Ok(msg) => self.set_status(format!("✓ {}", msg)),
             Err(e) => self.set_status(format!("✗ Setup failed: {}", e)),
         }
@@ -247,14 +259,14 @@ impl App {
     }
 
     pub fn toggle_service(&mut self) {
-        let is_root = self.capabilities.is_root;
+        let is_system = self.is_system;
         if self.service_status.state == ServiceState::Running {
-            match stop_service(is_root) {
+            match stop_service(is_system) {
                 Ok(msg) => self.set_status(format!("✓ {}", msg)),
                 Err(e) => self.set_status(format!("✗ Stop failed: {}", e)),
             }
         } else {
-            match start_service(is_root) {
+            match start_service(is_system) {
                 Ok(msg) => self.set_status(format!("✓ {}", msg)),
                 Err(e) => self.set_status(format!("✗ Start failed: {}", e)),
             }
@@ -263,8 +275,8 @@ impl App {
     }
 
     pub fn restart_service(&mut self) {
-        let is_root = self.capabilities.is_root;
-        match restart_service(is_root) {
+        let is_system = self.is_system;
+        match restart_service(is_system) {
             Ok(msg) => self.set_status(format!("✓ {}", msg)),
             Err(e) => self.set_status(format!("✗ Restart failed: {}", e)),
         }
@@ -272,14 +284,14 @@ impl App {
     }
 
     pub fn toggle_autostart(&mut self) {
-        let is_root = self.capabilities.is_root;
+        let is_system = self.is_system;
         if self.service_status.is_enabled {
-            match disable_service(is_root) {
+            match disable_service(is_system) {
                 Ok(msg) => self.set_status(format!("✓ {}", msg)),
                 Err(e) => self.set_status(format!("✗ Disable failed: {}", e)),
             }
         } else {
-            match enable_service(is_root) {
+            match enable_service(is_system) {
                 Ok(msg) => self.set_status(format!("✓ {}", msg)),
                 Err(e) => self.set_status(format!("✗ Enable failed: {}", e)),
             }
@@ -288,8 +300,8 @@ impl App {
     }
 
     pub fn spawn_standalone(&mut self) {
-        let is_root = self.capabilities.is_root;
-        match spawn_standalone_daemon(is_root) {
+        let is_system = self.is_system;
+        match spawn_standalone_daemon(is_system) {
             Ok(pid) => self.set_status(format!(
                 "✓ Standalone background daemon spawned (PID: {})",
                 pid
@@ -300,8 +312,8 @@ impl App {
     }
 
     pub fn uninstall_service(&mut self) {
-        let is_root = self.capabilities.is_root;
-        match uninstall_service(is_root) {
+        let is_system = self.is_system;
+        match uninstall_service(is_system) {
             Ok(msg) => self.set_status(format!("✓ {}", msg)),
             Err(e) => self.set_status(format!("✗ Uninstall failed: {}", e)),
         }
