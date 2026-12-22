@@ -38,8 +38,8 @@ The root installer also supports releases, local binaries, updates, and scoped
 removal. See the [installation guide](docs/getting-started/installation.md).
 
 For first use, follow the [quick start](docs/getting-started/quickstart.md).
-An older installed binary may have fewer commands than this checkout, even if both
-report version `0.1.0`. Check `installmon --help` when a command is missing.
+An older installed binary may have fewer commands than this checkout. Check
+`installmon --version` and `installmon --help` when a command is missing.
 
 ## What works today
 
