@@ -461,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "installmon-cli"
-version = "0.2.2"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -481,7 +481,7 @@ dependencies = [
 
 [[package]]
 name = "installmon-core"
-version = "0.2.2"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "regex",
@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "installmon-database"
-version = "0.2.2"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "installmon-core",
@@ -509,7 +509,7 @@ dependencies = [
 
 [[package]]
 name = "installmon-platform"
-version = "0.2.2"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -524,7 +524,7 @@ dependencies = [
 
 [[package]]
 name = "installmon-tui"
-version = "0.2.2"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",

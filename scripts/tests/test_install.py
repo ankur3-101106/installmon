@@ -271,7 +271,8 @@ shutil.copyfile(asset,out)
     def test_packaging_uses_existing_binary_without_modifying_it(self):
         self.env['INSTALLMON_DIST_DIR']=str(self.root/'dist')
         before=hashlib.sha256(self.binary.read_bytes()).hexdigest()
-        result=subprocess.run(['bash',str(ROOT/'scripts/build-release.sh'),'x86_64-unknown-linux-gnu','v9.0.0',str(self.binary)],env=self.env,capture_output=True,text=True,timeout=15)
+        # Packaging includes filesystem copies and compression on shared CI runners.
+        result=subprocess.run(['bash',str(ROOT/'scripts/build-release.sh'),'x86_64-unknown-linux-gnu','v9.0.0',str(self.binary)],env=self.env,capture_output=True,text=True,timeout=60)
         self.assertEqual(result.returncode,0,result.stderr)
         archive=self.root/'dist/installmon-v9.0.0-x86_64-unknown-linux-gnu.tar.gz'
         with tarfile.open(archive) as file:
