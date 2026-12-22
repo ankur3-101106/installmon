@@ -1,203 +1,177 @@
+use crate::{
+    app::{App, InventoryDialog},
+    ui::{master_detail, panel, popup, text_panel, SELECTED},
+};
+use installmon_database::BinaryStatus;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
-    style::{Color, Modifier, Style},
-    text::{Line, Span},
-    widgets::{Block, Borders, Cell, Paragraph, Row, Table},
+    style::{Color, Style},
+    text::Line,
+    widgets::{Cell, Row, Table, TableState},
     Frame,
 };
 
-use crate::app::App;
-
 pub fn render(frame: &mut Frame, app: &App, area: Rect) {
-    let chunks = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(1), Constraint::Min(1)])
         .split(area);
-
-    // Left: Software Table
-    let header_cells = ["Name", "Scope", "Discovered At"].iter().map(|h| {
-        Cell::from(*h).style(
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
-        )
-    });
-    let header = Row::new(header_cells).height(1).bottom_margin(1);
-
-    let rows: Vec<Row> = app
-        .software_list
-        .iter()
-        .enumerate()
-        .map(|(idx, sw)| {
-            let is_selected = idx == app.selected_software;
-            let row_style = if is_selected {
-                Style::default()
-                    .bg(Color::DarkGray)
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(Color::White)
-            };
-
-            let scope_color = match sw.scope.to_string().as_str() {
-                "system" => Color::Red,
-                "hybrid" => Color::Yellow,
-                _ => Color::Green,
-            };
-
-            let cells = vec![
-                Cell::from(format!(
-                    "{} {}",
-                    if is_selected { "▶" } else { " " },
-                    sw.name
-                )),
-                Cell::from(sw.scope.to_string()).style(Style::default().fg(scope_color)),
-                Cell::from(sw.discovered_at.format("%Y-%m-%d %H:%M").to_string()),
-            ];
-            Row::new(cells).style(row_style).height(1)
-        })
-        .collect();
-
-    let table = Table::new(
-        rows,
-        [
-            Constraint::Percentage(45),
-            Constraint::Percentage(20),
-            Constraint::Percentage(35),
-        ],
-    )
-    .header(header)
-    .block(
-        Block::default()
-            .title(format!(
-                " Tracked Software ({}) - Press 's' to Scan PATH ",
-                app.software_list.len()
-            ))
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Blue)),
-    );
-    frame.render_widget(table, chunks[0]);
-
-    // Right: Software Details Panel
-    if let Some(sw) = app.software_list.get(app.selected_software) {
-        let bin_exists = sw
-            .primary_binary_path
-            .as_ref()
-            .map(|p| p.exists())
-            .unwrap_or(false);
-
-        let bin_status_color = if bin_exists { Color::Green } else { Color::Red };
-        let bin_status_text = if bin_exists {
-            "EXISTS ON DISK"
-        } else {
-            "MISSING ON DISK"
-        };
-
-        let mut detail_lines = vec![
-            Line::from(vec![
-                Span::styled("Software Name  : ", Style::default().fg(Color::DarkGray)),
-                Span::styled(
-                    &sw.name,
-                    Style::default()
-                        .fg(Color::White)
-                        .add_modifier(Modifier::BOLD),
-                ),
-            ]),
-            Line::from(vec![
-                Span::styled("Software ID    : ", Style::default().fg(Color::DarkGray)),
-                Span::styled(sw.id.to_string(), Style::default().fg(Color::Cyan)),
-            ]),
-            Line::from(vec![
-                Span::styled("Privilege Scope: ", Style::default().fg(Color::DarkGray)),
-                Span::styled(sw.scope.to_string(), Style::default().fg(Color::Yellow)),
-            ]),
-            Line::from(vec![
-                Span::styled("Discovered At  : ", Style::default().fg(Color::DarkGray)),
-                Span::styled(
-                    sw.discovered_at.to_rfc3339(),
-                    Style::default().fg(Color::White),
-                ),
-            ]),
-            Line::from(vec![
-                Span::styled("Last Seen At   : ", Style::default().fg(Color::DarkGray)),
-                Span::styled(
-                    sw.last_seen_at.to_rfc3339(),
-                    Style::default().fg(Color::White),
-                ),
-            ]),
-            Line::from(""),
-            Line::from(vec![
-                Span::styled("Primary Binary : ", Style::default().fg(Color::DarkGray)),
-                Span::styled(
-                    sw.primary_binary_path
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_else(|| "none".to_string()),
-                    Style::default().fg(Color::White),
-                ),
-            ]),
-            Line::from(vec![
-                Span::styled("Binary Status  : ", Style::default().fg(Color::DarkGray)),
-                Span::styled(
-                    format!("[ {} ]", bin_status_text),
-                    Style::default()
-                        .fg(bin_status_color)
-                        .add_modifier(Modifier::BOLD),
-                ),
-            ]),
-            Line::from(""),
-            Line::from(Span::styled(
-                "Metadata Attributes:",
-                Style::default().fg(Color::Yellow),
-            )),
-            Line::from(Span::styled(
-                serde_json::to_string_pretty(&sw.metadata).unwrap_or_default(),
-                Style::default().fg(Color::Gray),
-            )),
-        ];
-
-        // Linked installations
-        if let Ok(installs) = app.db.get_installations_for_software(sw.id) {
-            detail_lines.push(Line::from(""));
-            detail_lines.push(Line::from(Span::styled(
-                format!("Linked Installation Records ({}):", installs.len()),
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            )));
-            for inst in installs {
-                detail_lines.push(Line::from(vec![
-                    Span::styled("  • ", Style::default().fg(Color::Cyan)),
-                    Span::styled(
-                        format!(
-                            "Installed: {} | Scope: {} | Class: {}",
-                            inst.installed_at.format("%Y-%m-%d"),
-                            inst.scope,
-                            inst.classification
-                        ),
-                        Style::default().fg(Color::White),
-                    ),
-                ]));
-            }
-        }
-
-        let detail_block = Paragraph::new(detail_lines).block(
-            Block::default()
-                .title(" Package Provenance & Inspection ")
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Cyan)),
-        );
-        frame.render_widget(detail_block, chunks[1]);
+    let software = app.visible_software();
+    let search = if app.search_backup.is_some() {
+        "Search (typing)"
     } else {
-        let empty = Paragraph::new(
-            "No software selected or database is empty.\nPress 's' to scan system PATH.",
-        )
-        .block(
-            Block::default()
-                .title(" Details ")
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::DarkGray)),
-        );
-        frame.render_widget(empty, chunks[1]);
+        "Search"
+    };
+    frame.render_widget(
+        ratatui::widgets::Paragraph::new(format!(
+            "{}: {}  |  Filter: {}  |  {} of {} entries",
+            search,
+            if app.software_query.is_empty() {
+                "all"
+            } else {
+                &app.software_query
+            },
+            if app.missing_only { "missing" } else { "all" },
+            software.len(),
+            app.software_list.len()
+        )),
+        rows[0],
+    );
+    let (list, detail) = master_detail(rows[1], app.details_open);
+    if let Some(area) = list {
+        if software.is_empty() {
+            text_panel(frame, "Software", "No matching entries.\n\nPress f to switch all/missing.\nPress / to change the search.\nPress s to scan for executables.", area, 0);
+        } else {
+            let rows = software.iter().map(|sw| {
+                let status = sw.binary_status();
+                Row::new(vec![
+                    Cell::from(sw.name.clone()),
+                    Cell::from(sw.scope.to_string()),
+                    Cell::from(status.to_string()).style(Style::default().fg(status_color(status))),
+                    Cell::from(
+                        sw.primary_binary_path
+                            .as_ref()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_else(|| "-".into()),
+                    ),
+                ])
+            });
+            let table = Table::new(
+                rows,
+                [
+                    Constraint::Percentage(28),
+                    Constraint::Length(7),
+                    Constraint::Length(12),
+                    Constraint::Min(10),
+                ],
+            )
+            .header(
+                Row::new(["Name", "Scope", "Status", "Recorded path"])
+                    .style(Style::default().fg(super::ACCENT)),
+            )
+            .row_highlight_style(SELECTED)
+            .highlight_symbol("> ")
+            .block(panel(format!(
+                "Software · {} / {}",
+                app.selected_software + 1,
+                software.len()
+            )));
+            frame.render_stateful_widget(
+                table,
+                area,
+                &mut TableState::default().with_selected(Some(app.selected_software)),
+            );
+        }
     }
+    if let Some(area) = detail {
+        if let Some(sw) = software.get(app.selected_software) {
+            let history = match app.db.get_installations_for_software(sw.id) {
+                Ok(installs) if installs.is_empty() => {
+                    "No linked installation history. Discovery alone does not establish origin."
+                        .into()
+                }
+                Ok(installs) => installs
+                    .iter()
+                    .map(|i| {
+                        format!(
+                            "{}  {}  {}",
+                            i.installed_at.format("%Y-%m-%d %H:%M"),
+                            i.installer.as_deref().unwrap_or("unknown installer"),
+                            i.classification
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                Err(error) => format!("Could not load installation history: {}", error),
+            };
+            let text = format!("{}\nStatus: {}  |  Scope: {}\n\nRECORDED PATH\n{}\n\nHISTORY\n{}\n\nDISCOVERY\nFirst seen: {}\nLast seen: {}\nID: {}\n\nMETADATA\n{}", sw.name, sw.binary_status(), sw.scope,
+                sw.primary_binary_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "Unknown".into()), history,
+                sw.discovered_at, sw.last_seen_at, sw.id, serde_json::to_string_pretty(&sw.metadata).unwrap_or_default());
+            app.detail_scroll_limit.set(text_panel(
+                frame,
+                "Software details · PgUp/PgDn scroll",
+                &text,
+                area,
+                app.detail_scroll,
+            ));
+        } else {
+            text_panel(
+                frame,
+                "Software details",
+                "No entry selected. Press Esc to return to the list.",
+                area,
+                0,
+            );
+        }
+    }
+}
+
+fn status_color(status: BinaryStatus) -> Color {
+    match status {
+        BinaryStatus::Present => Color::Green,
+        BinaryStatus::Missing => Color::Yellow,
+        BinaryStatus::Inaccessible | BinaryStatus::Unknown => Color::Gray,
+    }
+}
+
+fn compact(text: &str, width: usize) -> String {
+    if Line::raw(text).width() <= width {
+        return text.to_string();
+    }
+    let mut tail = Vec::new();
+    let mut used = 1;
+    for ch in text.chars().rev() {
+        let size = Line::raw(ch.to_string()).width();
+        if used + size > width {
+            break;
+        }
+        tail.push(ch);
+        used += size;
+    }
+    format!("…{}", tail.into_iter().rev().collect::<String>())
+}
+
+pub fn render_dialog(frame: &mut Frame, dialog: &InventoryDialog) {
+    let area = popup(frame, 86, 17);
+    let width = area.width.saturating_sub(2) as usize;
+    let (sw, options) = match dialog {
+        InventoryDialog::Choose(sw) => (sw, "k / Esc  Keep entry and history\nr        Recheck path\nl        Relink a moved executable\nd        Forget a missing entry\n\nRelink and forget apply only to missing paths.".to_string()),
+        InventoryDialog::Relink(sw, input) => (sw, format!("New executable path (literal path):\n{}\n\nEnter  Relink and preserve history\nEsc    Back", compact(input, width))),
+        InventoryDialog::Forget(sw) => (sw, "Forget this missing inventory record?\nEntries with linked installations are protected.\nNo files are removed.\n\ny  Confirm    n / Esc  Cancel".to_string()),
+    };
+    let text = format!(
+        "{}\nID: {}\n{}\nStatus: {}\n\n{}",
+        compact(&sw.name, width),
+        sw.id,
+        compact(
+            &sw.primary_binary_path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "No recorded path".into()),
+            width
+        ),
+        sw.binary_status(),
+        options
+    );
+    text_panel(frame, "Manage inventory entry", &text, area, 0);
 }
