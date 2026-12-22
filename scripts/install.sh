@@ -147,7 +147,19 @@ detect_system() {
         DETECTED_LIBC="musl"
     fi
 
-    # 5. Environment
+    # 5. Init System
+    INIT_SYSTEM="unknown"
+    if [[ -d /run/systemd/system ]]; then
+        INIT_SYSTEM="systemd"
+    elif command -v systemctl >/dev/null 2>&1; then
+        INIT_SYSTEM="systemd (inactive / container)"
+    elif [[ -d /run/openrc ]]; then
+        INIT_SYSTEM="OpenRC"
+    elif [[ -d /run/runit ]] || [[ -d /etc/runit ]]; then
+        INIT_SYSTEM="runit"
+    fi
+
+    # 6. Environment
     HOST_ENV="Bare Metal"
     if [[ -n "${WSL_DISTRO_NAME:-}" ]] || uname -r | grep -qi "microsoft"; then
         HOST_ENV="WSL2 (Windows Subsystem for Linux)"
@@ -157,15 +169,22 @@ detect_system() {
         HOST_ENV="Podman Container"
     fi
 
-    # Release target triple: Statically linked musl is universal across all Linux distributions
-    TARGET_TRIPLE="${TARGET_ARCH}-unknown-linux-musl"
+    # Select release target triple matching host libc (with static musl fallback)
+    if [[ "${DETECTED_LIBC}" == "glibc" ]]; then
+        TARGET_TRIPLE="${TARGET_ARCH}-unknown-linux-gnu"
+        TARGET_DESC="Native glibc, with static musl fallback"
+    else
+        TARGET_TRIPLE="${TARGET_ARCH}-unknown-linux-musl"
+        TARGET_DESC="Static - zero dependencies"
+    fi
 
     echo "     * OS & Kernel    : Linux ($(uname -r))"
     echo "     * Architecture   : ${TARGET_ARCH} (${RAW_ARCH})"
     echo "     * Distribution   : ${DISTRO_NAME}"
     echo "     * C Library      : ${DETECTED_LIBC}"
+    echo "     * Init System    : ${INIT_SYSTEM}"
     echo "     * Environment    : ${HOST_ENV}"
-    echo "     * Recommended    : ${TARGET_TRIPLE} (Static - zero dependencies)"
+    echo "     * Recommended    : ${TARGET_TRIPLE} (${TARGET_DESC})"
     echo ""
 }
 
@@ -250,63 +269,78 @@ install_installmon() {
     curl -fsSL --retry 3 "${checksums_url}" -o "${TMP_DIR}/SHA256SUMS" 2>/dev/null || true
 
     # Candidate release assets in order of preference:
-    # 1. Multi-arch release tarballs (musl static universal first, then gnu)
-    # 2. Standalone direct binary format (used in v0.1.0 release assets)
-    local candidate_assets=(
-        "installmon-${LATEST_VERSION}-${TARGET_TRIPLE}.tar.gz"
-        "installmon-${LATEST_VERSION}-${TARGET_ARCH}-unknown-linux-musl.tar.gz"
-        "installmon-${LATEST_VERSION}-${TARGET_ARCH}-unknown-linux-gnu.tar.gz"
-        "installmon-linux-${TARGET_ARCH}"
-    )
+    # 1. Host-matching target triple (gnu on glibc hosts, musl on musl hosts)
+    # 2. Universal static musl tarball fallback
+    # 3. Standalone direct binary format (used in v0.1.0 release assets)
+    local candidate_assets=()
+    if [[ "${DETECTED_LIBC}" == "glibc" ]]; then
+        candidate_assets+=(
+            "installmon-${LATEST_VERSION}-${TARGET_ARCH}-unknown-linux-gnu.tar.gz"
+            "installmon-${LATEST_VERSION}-${TARGET_ARCH}-unknown-linux-musl.tar.gz"
+            "installmon-linux-${TARGET_ARCH}"
+        )
+    else
+        candidate_assets+=(
+            "installmon-${LATEST_VERSION}-${TARGET_ARCH}-unknown-linux-musl.tar.gz"
+            "installmon-linux-${TARGET_ARCH}"
+        )
+    fi
 
     local downloaded_asset=""
-    local is_tarball=false
 
     for asset in "${candidate_assets[@]}"; do
         local try_url="${GITHUB_BASE}/releases/download/${LATEST_VERSION}/${asset}"
+        local is_tarball=false
         log_info "Checking release asset: ${asset}..."
         if curl -fsSL --retry 2 "${try_url}" -o "${TMP_DIR}/${asset}" 2>/dev/null; then
             if [[ -s "${TMP_DIR}/${asset}" ]]; then
-                downloaded_asset="${asset}"
                 if [[ "${asset}" == *.tar.gz ]]; then
                     is_tarball=true
                 fi
-                log_success "Downloaded: ${downloaded_asset}"
-                break
+                log_success "Downloaded: ${asset}"
+
+                log_info "Verifying cryptographic SHA-256 checksum..."
+                if [[ -f "${TMP_DIR}/SHA256SUMS" ]]; then
+                    local expected_hash
+                    expected_hash="$(grep -F "${asset}" "${TMP_DIR}/SHA256SUMS" | awk '{print $1}' | head -1 || true)"
+                    if [[ -n "${expected_hash}" ]]; then
+                        local actual_hash
+                        actual_hash="$(sha256sum "${TMP_DIR}/${asset}" | awk '{print $1}')"
+                        if [[ "${expected_hash}" != "${actual_hash}" ]]; then
+                            log_error "Checksum mismatch for ${asset}!\nExpected: ${expected_hash}\nActual:   ${actual_hash}"
+                            exit 1
+                        fi
+                        log_success "Checksum verified: ${actual_hash:0:16}..."
+                    else
+                        log_warn "Asset '${asset}' not listed in SHA256SUMS; skipping strict hash check."
+                    fi
+                fi
+
+                if [[ "${is_tarball}" == "true" ]]; then
+                    log_info "Extracting binary from archive..."
+                    tar -xzf "${TMP_DIR}/${asset}" -C "${TMP_DIR}"
+                else
+                    log_info "Preparing standalone binary..."
+                    cp -f "${TMP_DIR}/${asset}" "${TMP_DIR}/installmon"
+                fi
+                chmod +x "${TMP_DIR}/installmon"
+
+                # Verify binary runs on host (e.g. catches older host glibc vs gnu binary)
+                if "${TMP_DIR}/installmon" --version >/dev/null 2>&1; then
+                    downloaded_asset="${asset}"
+                    break
+                else
+                    log_warn "Asset '${asset}' could not run on this host (likely incompatible libc); trying fallback..."
+                    rm -f "${TMP_DIR}/installmon"
+                fi
             fi
         fi
     done
 
     if [[ -z "${downloaded_asset}" ]]; then
-        log_error "Could not find compatible release asset for ${TARGET_ARCH} in release ${LATEST_VERSION}."
+        log_error "Could not find a working release asset for ${TARGET_ARCH} in release ${LATEST_VERSION}."
         exit 1
     fi
-
-    log_info "Verifying cryptographic SHA-256 checksum..."
-    if [[ -f "${TMP_DIR}/SHA256SUMS" ]]; then
-        local expected_hash
-        expected_hash="$(grep -F "${downloaded_asset}" "${TMP_DIR}/SHA256SUMS" | awk '{print $1}' | head -1 || true)"
-        if [[ -n "${expected_hash}" ]]; then
-            local actual_hash
-            actual_hash="$(sha256sum "${TMP_DIR}/${downloaded_asset}" | awk '{print $1}')"
-            if [[ "${expected_hash}" != "${actual_hash}" ]]; then
-                log_error "Checksum mismatch for ${downloaded_asset}!\nExpected: ${expected_hash}\nActual:   ${actual_hash}"
-                exit 1
-            fi
-            log_success "Checksum verified: ${actual_hash:0:16}..."
-        else
-            log_warn "Asset '${downloaded_asset}' not listed in SHA256SUMS; skipping strict hash check."
-        fi
-    fi
-
-    if [[ "${is_tarball}" == "true" ]]; then
-        log_info "Extracting binary from archive..."
-        tar -xzf "${TMP_DIR}/${downloaded_asset}" -C "${TMP_DIR}"
-    else
-        log_info "Preparing standalone binary..."
-        cp -f "${TMP_DIR}/${downloaded_asset}" "${TMP_DIR}/installmon"
-    fi
-    chmod +x "${TMP_DIR}/installmon"
 
     log_info "Placing binary in ${install_dir}/installmon..."
     if [[ "${is_system}" == "true" ]] && [[ $EUID -ne 0 ]]; then
@@ -332,12 +366,28 @@ install_installmon() {
     if [[ "${with_service}" == "true" ]]; then
         echo ""
         log_info "Initializing background monitoring service..."
-        if [[ "${is_system}" == "true" ]] && [[ $EUID -ne 0 ]]; then
-            sudo "${install_dir}/installmon" --system service setup || true
-        elif [[ "${is_system}" == "true" ]]; then
-            "${install_dir}/installmon" --system service setup || true
+        if ! "${install_dir}/installmon" service --help >/dev/null 2>&1; then
+            log_warn "Installed release (${LATEST_VERSION}) does not include the 'service'/'daemon' subcommands yet."
+            if [[ "${is_system}" == "true" ]]; then
+                echo "     To use background service monitoring now, build from main:"
+                echo -e "     ${C_CYAN}cargo build --workspace --release && sudo install -m 0755 target/release/installmon ${install_dir}/installmon${C_RESET}"
+            else
+                echo "     To use background service monitoring now, build from main:"
+                echo -e "     ${C_CYAN}cargo build --workspace --release && install -m 0755 target/release/installmon ${install_dir}/installmon${C_RESET}"
+            fi
         else
-            "${install_dir}/installmon" service setup || true
+            local svc_ok=true
+            if [[ "${is_system}" == "true" ]] && [[ $EUID -ne 0 ]]; then
+                sudo "${install_dir}/installmon" --system service setup || svc_ok=false
+            elif [[ "${is_system}" == "true" ]]; then
+                "${install_dir}/installmon" --system service setup || svc_ok=false
+            else
+                "${install_dir}/installmon" service setup || svc_ok=false
+            fi
+
+            if [[ "${svc_ok}" != "true" ]]; then
+                log_warn "Background service setup reported an error. Check details above or run 'installmon service status'."
+            fi
         fi
     fi
 
@@ -374,7 +424,7 @@ uninstall_installmon() {
     log_info "Stopping active services and systemd units..."
 
     # Stop active services
-    if command -v systemctl >/dev/null 2>&1; then
+    if [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1; then
         systemctl --user stop installmon >/dev/null 2>&1 || true
         if [[ $EUID -eq 0 ]]; then
             systemctl stop installmon >/dev/null 2>&1 || true
@@ -385,7 +435,7 @@ uninstall_installmon() {
     local user_unit="${HOME}/.config/systemd/user/installmon.service"
     if [[ -f "${user_unit}" ]]; then
         rm -f "${user_unit}"
-        command -v systemctl >/dev/null 2>&1 && systemctl --user daemon-reload || true
+        [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1 && systemctl --user daemon-reload || true
         log_success "Removed user service unit"
     fi
 
@@ -393,7 +443,7 @@ uninstall_installmon() {
     if [[ -f "${sys_unit}" ]]; then
         if [[ $EUID -eq 0 ]]; then
             rm -f "${sys_unit}"
-            command -v systemctl >/dev/null 2>&1 && systemctl daemon-reload || true
+            [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1 && systemctl daemon-reload || true
             log_success "Removed system service unit"
         else
             log_warn "System unit at ${sys_unit} requires root. Run with sudo to remove."
