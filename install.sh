@@ -83,6 +83,35 @@ prompt() {
     printf '%s\n' "${reply,,}"
 }
 
+menu() {
+    local title="$1" default="$2" reply index
+    shift 2
+    local options=("$@")
+    printf '\n%s\n' "$title" >&3
+    for index in "${!options[@]}"; do
+        printf '  %s) %s\n' "$((index + 1))" "${options[index]}" >&3
+    done
+    while true; do
+        reply="$(prompt 'Choose a number' "$default")" || return $?
+        for index in "${!options[@]}"; do
+            if [[ "$reply" == "$((index + 1))" ]]; then printf '%s\n' "$reply"; return 0; fi
+        done
+        printf 'Enter a number from 1 to %s.\n' "${#options[@]}" >&3
+    done
+}
+
+yes_no() {
+    local reply
+    while true; do
+        reply="$(prompt "$1 (yes/no)" "$2")" || return $?
+        case "$reply" in
+            y|yes) printf 'y\n'; return 0 ;;
+            n|no) printf 'n\n'; return 0 ;;
+            *) printf 'Enter y or n (yes or no).\n' >&3 ;;
+        esac
+    done
+}
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         install|update|uninstall) choose_action "$1" ;;
@@ -110,13 +139,18 @@ if [[ -z "${CI:-}" && "${NON_INTERACTIVE:-false}" != true ]] && { exec 3<>/dev/t
 fi
 if ! "$assume_yes" && ! "$interactive"; then die 'No terminal available. Pass --yes and explicit options for unattended use.'; fi
 if [[ $original_argc -eq 0 ]] && ! "$assume_yes"; then
-    choice="$(prompt 'Action: install, update, uninstall, or exit' install)"
-    case "$choice" in install|update|uninstall) action="$choice" ;; exit) exit 0 ;; *) die "Unknown action: $choice" ;; esac
+    choice="$(menu 'Choose an action:' 1 Install Update Uninstall Exit)"
+    case "$choice" in 1) action=install ;; 2) action=update ;; 3) action=uninstall ;; 4) exit 0 ;; esac
 fi
 if [[ -z "$scope" ]]; then
     scope=user
     if [[ $EUID -eq 0 ]]; then scope=system; fi
-    if ! "$assume_yes"; then scope="$(prompt 'Scope: user or system' "$scope")"; fi
+    if ! "$assume_yes"; then
+        scope_default=1
+        if [[ "$scope" == system ]]; then scope_default=2; fi
+        choice="$(menu 'Choose installation scope:' "$scope_default" 'User (~/.local/bin)' 'System (/usr/local/bin)')"
+        case "$choice" in 1) scope=user ;; 2) scope=system ;; esac
+    fi
 fi
 [[ "$scope" == user || "$scope" == system ]] || die 'Scope must be user or system'
 [[ "$scope" != user || $EUID -ne 0 ]] || die 'Run --user without sudo; use --system when running as root'
@@ -139,7 +173,7 @@ fi
 
 if [[ "$action" == uninstall ]]; then
     info "Remove $destination; keep databases and other installations"
-    if ! "$assume_yes" && [[ "$(prompt 'Remove this installation? y/n' n)" != y ]]; then info 'Cancelled'; exit 0; fi
+    if ! "$assume_yes" && [[ "$(yes_no 'Remove this installation?' n)" != y ]]; then info 'Cancelled'; exit 0; fi
     authorize
     # Stop only this scope's systemd unit; never kill every process named installmon.
     unit="${HOME:-}/.config/systemd/user/installmon.service"
@@ -183,8 +217,8 @@ fi
 [[ "$mode" != source || -n "$checkout" ]] || die '--source must run from an InstallMon checkout'
 info "Mode: $mode | Scope: $scope | Destination: $destination"
 if ! "$assume_yes"; then
-    if ! "$with_service" && [[ "$(prompt 'Enable background monitoring? y/n' n)" == y ]]; then with_service=true; fi
-    [[ "$(prompt 'Proceed? y/n' y)" == y ]] || { info 'Cancelled'; exit 0; }
+    if ! "$with_service" && [[ "$(yes_no 'Enable background monitoring?' n)" == y ]]; then with_service=true; fi
+    [[ "$(yes_no 'Proceed?' y)" == y ]] || { info 'Cancelled'; exit 0; }
 fi
 need mktemp
 need install

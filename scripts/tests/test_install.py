@@ -231,18 +231,21 @@ shutil.copyfile(asset,out)
         self.run_installer('--version','../../invalid',success=False)
         self.assertFalse(self.destination.exists())
 
-    @unittest.skipIf(os.geteuid()==0,'Interactive fixture uses unprivileged user scope')
-    def test_piped_interactive_prompts_and_launch_use_the_terminal(self):
+    def run_interactive(self, arguments, responses, piped=False):
         import errno, fcntl, pty, select, struct, termios, time
         pid, master=pty.fork()
         if pid==0:
-            environment=dict(self.env,CI='',NON_INTERACTIVE='false',FIXTURE_BINARY=str(self.binary),FIXTURE_DEST=str(self.destination.parent))
+            environment=dict(self.env,CI='',NON_INTERACTIVE='false')
             os.chdir(self.root)
-            os.execvpe('bash',['bash','-c','cat "$FIXTURE_INSTALLER" | bash -s -- --binary "$FIXTURE_BINARY" --user --bin-dir "$FIXTURE_DEST" --launch'],environment)
+            if piped:
+                command=['bash','-c','cat "$FIXTURE_INSTALLER" | bash -s -- "$@"','fixture',*arguments]
+            else:
+                command=['bash',str(ROOT/'install.sh'),*arguments]
+            os.execvpe('bash',command,environment)
         fcntl.ioctl(master,termios.TIOCSWINSZ,struct.pack('HHHH',24,100,0,0))
-        output=bytearray();sent_service=False;sent_confirm=False;exited=False
+        output=bytearray();sent=0;offset=0;exited=False
         try:
-            end=time.monotonic()+10
+            end=time.monotonic()+45
             while time.monotonic()<end:
                 if select.select([master],[],[],.05)[0]:
                     try:
@@ -250,23 +253,84 @@ shutil.copyfile(asset,out)
                     except OSError as error:
                         if error.errno!=errno.EIO:raise
                         chunk=b''
-                    if not chunk:break
                     output.extend(chunk)
-                if b'Enable background monitoring?' in output and not sent_service:
-                    os.write(master,b'n\n');sent_service=True
-                if b'Proceed?' in output and not sent_confirm:
-                    os.write(master,b'y\n');sent_confirm=True
-            result,status=os.waitpid(pid,os.WNOHANG)
-            self.assertEqual(result,pid,'Interactive installer timed out: '+output.decode(errors='replace'))
-            exited=True
+                if sent<len(responses):
+                    prompt,reply=responses[sent]
+                    if prompt.encode() in output[offset:]:
+                        os.write(master,(reply+'\n').encode());sent+=1;offset=len(output)
+                result,status=os.waitpid(pid,os.WNOHANG)
+                if result==pid:
+                    exited=True
+                    break
+            self.assertTrue(exited,'Interactive installer timed out: '+output.decode(errors='replace'))
             self.assertEqual(os.waitstatus_to_exitcode(status),0,output.decode(errors='replace'))
-            self.assertTrue(sent_service and sent_confirm)
-            self.assertEqual(self.actions(),[['tui']])
-            self.assertEqual(list((self.root/'work').iterdir()),[])
+            self.assertEqual(sent,len(responses),output.decode(errors='replace'))
+            return output.decode(errors='replace')
         finally:
             if not exited:
                 os.killpg(pid,15);os.waitpid(pid,0)
             os.close(master)
+
+    @unittest.skipIf(os.geteuid()==0,'Interactive fixture uses unprivileged user scope')
+    def test_piped_interactive_prompts_and_launch_use_the_terminal(self):
+        self.run_interactive(['--binary',str(self.binary),'--user','--bin-dir',str(self.destination.parent),'--launch'],
+                             [('Enable background monitoring?','NO'),('Proceed?','YES')],piped=True)
+        self.assertEqual(self.actions(),[['tui']])
+        self.assertEqual(list((self.root/'work').iterdir()),[])
+
+    @unittest.skipIf(os.geteuid()==0,'Interactive fixture uses unprivileged user scope')
+    def test_numbered_install_retries_invalid_choices_and_confirmations(self):
+        output=self.run_interactive([], [('Choose a number','install'),('Choose a number',''),
+                                         ('Choose a number','user'),('Choose a number','1'),
+                                         ('Enable background monitoring?','maybe'),
+                                         ('Enable background monitoring?','no'),('Proceed?','yes')])
+        self.assertIn('Enter a number from 1 to 4.',output)
+        self.assertIn('Enter a number from 1 to 2.',output)
+        self.assertIn('Enter y or n (yes or no).',output)
+        self.assertEqual((self.root/'home/.local/bin/installmon').read_bytes(),self.binary.read_bytes())
+        self.assertEqual(self.actions(),[])
+
+    @unittest.skipIf(os.geteuid()==0,'Interactive fixture uses unprivileged user scope')
+    def test_numbered_update_accepts_default_scope_and_confirmations(self):
+        destination=self.root/'home/.local/bin/installmon'
+        destination.parent.mkdir(parents=True)
+        destination.write_text('old copy')
+        self.run_interactive([], [('Choose a number','2'),('Choose a number',''),
+                                  ('Enable background monitoring?',''),('Proceed?','')])
+        self.assertEqual(destination.read_bytes(),self.binary.read_bytes())
+        self.assertEqual(self.actions(),[])
+
+    def test_numbered_system_scope_and_yes_enable_monitoring(self):
+        self.run_interactive(['--binary',str(self.binary),'--bin-dir',str(self.destination.parent)],
+                             [('Choose a number','2'),('Enable background monitoring?','YeS'),('Proceed?','y')])
+        self.assertEqual(self.destination.read_bytes(),self.binary.read_bytes())
+        self.assertEqual(self.actions(),[['--system','service','setup']])
+
+    def test_numbered_exit_has_no_side_effects(self):
+        self.run_interactive([], [('Choose a number','4')])
+        self.assertFalse((self.root/'cargo-called').exists())
+        self.assertFalse((self.root/'requests').exists())
+        self.assertFalse((self.root/'home/.local/bin/installmon').exists())
+
+    @unittest.skipIf(os.geteuid()==0,'Interactive fixture uses unprivileged user scope')
+    def test_numbered_uninstall_defaults_to_cancel(self):
+        destination=self.root/'home/.local/bin/installmon'
+        destination.parent.mkdir(parents=True)
+        destination.write_bytes(self.binary.read_bytes());destination.chmod(0o755)
+        self.run_interactive([], [('Choose a number','3'),('Choose a number','1'),
+                                  ('Remove this installation?','')])
+        self.assertTrue(destination.exists())
+        self.assertEqual(self.actions(),[])
+
+    @unittest.skipIf(os.geteuid()==0,'Interactive fixture uses unprivileged user scope')
+    def test_numbered_uninstall_accepts_full_yes(self):
+        destination=self.root/'home/.local/bin/installmon'
+        destination.parent.mkdir(parents=True)
+        destination.write_bytes(self.binary.read_bytes());destination.chmod(0o755)
+        self.run_interactive([], [('Choose a number','3'),('Choose a number','1'),
+                                  ('Remove this installation?','YES')])
+        self.assertFalse(destination.exists())
+        self.assertEqual(self.actions(),[['service','uninstall']])
 
     def test_packaging_uses_existing_binary_without_modifying_it(self):
         self.env['INSTALLMON_DIST_DIR']=str(self.root/'dist')

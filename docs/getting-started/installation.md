@@ -23,9 +23,12 @@ For all users:
 ./install.sh --source --system --yes
 ```
 
-Without flags, `./install.sh` opens a short interactive flow. In a checkout, source
-mode is the default. `scripts/install.sh` forwards to this installer; there is no
-second copy of the installation logic.
+Without flags, `./install.sh` opens a short interactive flow. Choose an action
+with `1` Install, `2` Update, `3` Uninstall, or `4` Exit. Choose scope with `1` User
+or `2` System. Confirmations accept `y`/`n` or `yes`/`no`, ignoring letter case.
+Press Enter to use the displayed default; invalid input asks again. In a checkout,
+source mode is the default. `scripts/install.sh` forwards to this installer; there
+is no second copy of the installation logic.
 
 ## From a published release
 
