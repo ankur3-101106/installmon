@@ -120,7 +120,8 @@ shutil.copyfile(asset,out)
 
     def test_binary_update_replaces_a_running_executable_atomically(self):
         shutil.copyfile(shutil.which('sleep'),self.destination);self.destination.chmod(0o755)
-        process=subprocess.Popen([str(self.destination),'30'])
+        # Multicall coreutils dispatch on argv[0], even when the file is renamed.
+        process=subprocess.Popen(['sleep','30'],executable=str(self.destination))
         self.addCleanup(lambda: process.poll() is None and process.terminate())
         try:
             self.run_installer('update','--binary',str(self.binary))
