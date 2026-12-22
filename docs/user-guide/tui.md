@@ -2,14 +2,19 @@
 
 [InstallMon](../../README.md) > [Documentation](../README.md) > Terminal UI
 
-The TUI uses one navigation bar, a main workspace, and three footer lines for
-current actions, global shortcuts, and the latest result. Actions belong to the
-screen that owns them: inventory work is in Software; daemon control is in Service.
+The layout follows Archman's category dashboard: a numbered sidebar and system
+summary on the left, a search bar above the main workspace, and a command list
+below it. Each category has its own color. Inventory work is in Software; daemon
+control is in Service. The last line reports success, warnings, or errors.
+
+![InstallMon software view with sample inventory](images/tui-software.png)
+
+This preview uses sample records, not your inventory.
 
 ## Start locally
 
 ```bash
-cargo run --bin installmon -- tui
+cargo run --locked --bin installmon -- tui
 ```
 
 For an installed binary, run `installmon` or `installmon tui`. Select a database
@@ -25,15 +30,31 @@ the TUI shows resize guidance. Wider terminals have more space for paths and det
 | --- | --- |
 | `Tab` / `Shift+Tab`, or `←` / `→` | Next / previous view |
 | `1`–`6` | Open a view directly |
+| `/` | Open inventory search from any category |
+| `g` / `G` | First / last record, action, or report position |
 | `r` | Refresh inventory, recent activity, health findings, and service status |
 | `?` | Show help for the current view |
 | `q` | Quit; inside a menu, close or go back first |
 | `Ctrl+C` | Quit from any screen, menu, or text input |
-| `Esc` | Close details or go back from a menu |
+| `Esc` | Close details, cancel a menu, or clear filters in the Software list |
 
 Data refresh is explicit. Status messages expire after 15 seconds. Paths shown in
 inventory are checked against the filesystem when displayed; Health findings are
 from the most recent refresh. Terminal state is restored on normal exit and error.
+
+## Colors and visual cues
+
+| Color | Meaning |
+| --- | --- |
+| Cyan / green / yellow / blue / magenta / coral | Overview / Software / Sessions / Events / Health / Service |
+| Green status | Present file, running service, or successful action |
+| Red status | Missing path, failed action, or removal action |
+| Yellow status | Inaccessible path, inactive service, or warning |
+| Gray | Secondary information or unknown status |
+
+Selected rows have a `>` marker and bold emphasis. Status words remain visible,
+so color is not the only cue. Set `NO_COLOR=1` for a monochrome interface. Shortcuts
+are highlighted in green; `?` lists them using the same definitions as the footer.
 
 ## 1. Overview
 
@@ -54,7 +75,7 @@ missing target counts as missing; an inaccessible path does not.
 | --- | --- |
 | `j` / `k`, or `↓` / `↑` | Select the next / previous entry |
 | `PgDown` / `PgUp` | Page through entries |
-| `Home` / `End` | Select the first / last entry |
+| `g` / `G`, or `Home` / `End` | Select the first / last entry |
 | `/` | Search names and paths as you type; `Enter` applies, `Esc` restores the previous query |
 | `f` | Switch between all entries and confirmed missing entries |
 | `s` | Scan for new executables; historical entries are kept |
@@ -62,7 +83,10 @@ missing target counts as missing; an inaccessible path does not.
 | `m` | Manage the selected entry |
 
 Search and the missing filter combine. Selection, details, and actions refer to
-the filtered list. `q`, digits, and other characters are text while editing a query.
+the filtered list. `q`, digits, and `g` / `G` are text while editing a query.
+In the list, `Esc` clears the search and missing filter. With details open, the
+first `Esc` closes details and a second clears filters. Starting search from a
+different category opens all inventory rather than retaining the missing-only filter.
 
 The management menu offers:
 
@@ -91,7 +115,8 @@ not create session or event history.
 ## Reading details
 
 `Enter` opens details beside the list when the workspace is at least **110 columns**
-wide. In smaller terminals, details occupy the workspace so fields remain readable.
+wide (roughly a 140-column terminal with the sidebar). In smaller terminals,
+details occupy the workspace so fields remain readable.
 `Esc` returns to the list. `j` / `k` continues selecting records; `PgUp` / `PgDn`
 scrolls the detail text. Long paths and metadata wrap rather than disappear offscreen.
 
@@ -106,10 +131,16 @@ For missing files, open Software (`2`), press `f`, select an entry, and press `m
 
 ## 6. Service
 
-Service contains monitoring status, selected scope, startup state, PID, uptime,
-paths, and the latest daemon report. Scroll with `j` / `k` or `PgUp` / `PgDn`.
+Service shows monitoring state and its actions directly in the workspace. Use
+`j` / `k`, arrows, or `g` / `G` to select an action. Its description appears below
+the list. `Enter` reviews the selected action; `y` confirms it. `n` / `Esc` cancels
+without changing service state. `m` also opens the action menu.
 
-Press `Enter` or `m` to open the single action menu:
+Press `v` for runtime details: scope, startup state, PID, uptime, unit/log/database
+paths, and the last daemon report. Scroll details with `j` / `k` or `PgUp` / `PgDn`;
+`v` or `Esc` returns to the action list.
+
+Available actions:
 
 1. Set up and start monitoring.
 2. Start or stop monitoring, according to its reported state.
@@ -118,8 +149,7 @@ Press `Enter` or `m` to open the single action menu:
 5. Start a standalone daemon (advanced).
 6. Remove service setup while keeping the inventory database.
 
-Choose with `j` / `k` or arrows, then press `Enter`. Every service action requires
-`y` to confirm; `n` / `Esc` goes back. The former global `I`, `S`, and `R` shortcuts
+Every service action requires confirmation. The former global `I`, `S`, and `R` shortcuts
 are removed. Setup and standalone launch are refused when monitoring is already
 reported running. Native systemd support and standalone behavior remain as described
 in the [installation guide](../getting-started/installation.md).

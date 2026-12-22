@@ -51,12 +51,15 @@ The [roadmap](docs/roadmap.md) gives the implementation order and completion cri
 ## Terminal interface
 
 There are six views: Overview, Software, Sessions, Events, Health, and Service.
-The navigation bar stays in place. The footer explains actions for the current view.
+The numbered sidebar stays in place, each category has its own color, and the
+command panel explains the current actions. [See the preview and key guide](docs/user-guide/tui.md).
 
 - `Tab` or `1`–`6`: choose a view.
-- In Software: `/` searches, `f` switches all/missing, `s` scans, `m` opens actions.
+- `/`: search inventory from any category. In Software, `f` filters, `s` scans, `m` manages.
+- `g` / `G`: jump to the first / last entry or action.
 - `Enter`: open details; `Esc`: return. Details scroll with `PgUp` / `PgDn`.
-- In Service: `Enter` opens the action menu. Changes require confirmation.
+- In Service: select an action and press `Enter` to review it; `v` shows runtime details.
+  Changes require confirmation.
 - `?`: help for the current view. `q`: quit.
 
 An 80 × 24 terminal is supported. See the [TUI guide](docs/user-guide/tui.md).

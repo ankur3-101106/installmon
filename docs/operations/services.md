@@ -64,8 +64,9 @@ Without active systemd, standalone mode runs detached and writes `daemon.log`.
 Automatic startup is not configured for OpenRC, runit, or other init systems.
 Stop/uninstall can suppress some errors; verify state and logs afterward.
 
-In the TUI, open Service (`6`) and press `Enter`. Select an action, press `Enter`,
-then `y` to confirm. `Esc` cancels. Service actions are not global keyboard shortcuts.
+In the TUI, open Service (`6`), select an action with arrows or `j` / `k`, then
+press `Enter` to review it and `y` to confirm. `Esc` cancels. Press `v` for runtime
+details. Service actions are not global keyboard shortcuts.
 
 ## Diagnose service state
 

@@ -22,7 +22,10 @@ databases, logs, or release archives in source control.
 | TUI search, scans, missing-entry actions | `crates/tui/src/app/inventory.rs` |
 | TUI keyboard routing and selection | `crates/tui/src/app/navigation.rs` |
 | TUI service actions and confirmation | `crates/tui/src/app/service.rs` |
-| TUI layouts and screens | `crates/tui/src/ui/` |
+| Dashboard shell | `crates/tui/src/ui/shell.rs` |
+| Colors and status styles | `crates/tui/src/ui/theme.rs` |
+| Visible shortcuts and help | `crates/tui/src/ui/shortcuts.rs` |
+| Screen content and reusable layout helpers | `crates/tui/src/ui/` |
 | End-to-end CLI/database tests | `crates/cli/tests/` |
 | TUI interaction and rendered-layout tests | `crates/tui/tests/` |
 

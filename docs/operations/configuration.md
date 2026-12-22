@@ -70,6 +70,7 @@ Environment variables in your shell may also differ from those in a user service
 | `RUST_LOG` | Overrides the default verbosity filter when valid |
 | `--quiet` | Disables application log setup |
 | `--json` | Structured command output on stdout; structured logs on stderr |
+| `NO_COLOR` | When set, disables TUI colors while retaining text labels and selection markers |
 
 Example: `RUST_LOG=debug installmon status`. Treat debug output as potentially
 sensitive. See [privacy](../reference/security.md).
