@@ -299,9 +299,9 @@ elif [[ "$mode" == release ]]; then
     libc="$(ldd --version 2>&1 || true)"
     candidates=()
     if [[ "$libc" != *musl* ]] && ! compgen -G '/lib/ld-musl-*' >/dev/null; then
-        candidates+=("installmon-$version-$architecture-unknown-linux-gnu.tar.gz")
+        candidates+=("installmon-$version-$architecture-unknown-linux-gnu" "installmon-$version-$architecture-unknown-linux-gnu.tar.gz")
     fi
-    candidates+=("installmon-$version-$architecture-unknown-linux-musl.tar.gz" "installmon-linux-$architecture")
+    candidates+=("installmon-$version-$architecture-unknown-linux-musl" "installmon-$version-$architecture-unknown-linux-musl.tar.gz" "installmon-linux-$architecture")
     base="$REPOSITORY/releases/download/$version"
     fetch "$base/SHA256SUMS" "$work_dir/SHA256SUMS" || die 'Release checksum manifest is required; no binary was installed'
     for asset in "${candidates[@]}"; do

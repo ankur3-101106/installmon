@@ -42,9 +42,13 @@ install -m 0755 -- "$binary" "$staging/package/installmon"
 if command -v strip >/dev/null 2>&1; then strip "$staging/package/installmon" 2>/dev/null || true; fi
 cp README.md LICENSE CONTRIBUTING.md COMMIT.md install.sh "$staging/package/"
 cp -R docs "$staging/package/docs"
-archive="installmon-$version-$target.tar.gz"
+asset="installmon-$version-$target"
+install -m 0755 -- "$staging/package/installmon" "$staging/$asset"
+archive="$asset.tar.gz"
 tar -czf "$staging/$archive" -C "$staging/package" installmon README.md LICENSE CONTRIBUTING.md COMMIT.md install.sh docs
-(cd "$staging" && sha256sum "$archive" >"$archive.sha256")
+(cd "$staging" && sha256sum "$asset" >"$asset.sha256" && sha256sum "$archive" >"$archive.sha256")
+mv -f -- "$staging/$asset" "$dist_dir/$asset"
+mv -f -- "$staging/$asset.sha256" "$dist_dir/$asset.sha256"
 mv -f -- "$staging/$archive" "$dist_dir/$archive"
 mv -f -- "$staging/$archive.sha256" "$dist_dir/$archive.sha256"
-printf 'Archive: %s\nChecksum: %s\n' "$dist_dir/$archive" "$dist_dir/$archive.sha256"
+printf 'Binary: %s\nArchive: %s\nChecksums: %s, %s\n' "$dist_dir/$asset" "$dist_dir/$archive" "$dist_dir/$asset.sha256" "$dist_dir/$archive.sha256"

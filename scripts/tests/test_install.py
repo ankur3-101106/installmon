@@ -140,6 +140,20 @@ shutil.copyfile(asset,out)
         self.assertFalse((self.root/'outside-file').exists())
         self.assertFalse((self.root/'cargo-called').exists())
 
+    def test_versioned_standalone_binary_is_preferred_to_archive(self):
+        self.asset('installmon-v9.0.0-x86_64-unknown-linux-gnu')
+        self.asset('installmon-v9.0.0-x86_64-unknown-linux-gnu.tar.gz')
+        self.run_installer('--release')
+        self.assertEqual(self.destination.read_bytes(),self.binary.read_bytes())
+        self.assertNotIn('.tar.gz',(self.root/'requests').read_text())
+
+    def test_standalone_gnu_can_fall_back_to_standalone_musl(self):
+        self.asset('installmon-v9.0.0-x86_64-unknown-linux-gnu','#!/bin/sh\nexit 1\n')
+        self.asset('installmon-v9.0.0-x86_64-unknown-linux-musl')
+        self.run_installer('--release')
+        self.assertEqual(self.destination.read_bytes(),self.binary.read_bytes())
+        self.assertNotIn('.tar.gz',(self.root/'requests').read_text())
+
     def test_legacy_standalone_asset_and_pinned_version(self):
         self.asset('installmon-linux-x86_64')
         self.run_installer('--version','v9.0.0')
@@ -428,6 +442,13 @@ shutil.copyfile(asset,out)
         with tarfile.open(archive) as file:
             self.assertIn('install.sh',file.getnames());self.assertIn('docs/README.md',file.getnames())
             self.assertEqual(file.extractfile('installmon').read().decode(),BINARY)
+        standalone=archive.with_suffix('').with_suffix('')
+        self.assertEqual(standalone.read_bytes(),self.binary.read_bytes())
+        self.assertEqual(standalone.stat().st_mode & 0o777,0o755)
+        for asset in [archive,standalone]:
+            digest,name=Path(str(asset)+'.sha256').read_text().split()
+            self.assertEqual(name,asset.name)
+            self.assertEqual(digest,hashlib.sha256(asset.read_bytes()).hexdigest())
         self.assertEqual(hashlib.sha256(self.binary.read_bytes()).hexdigest(),before)
         self.assertFalse((self.root/'cargo-called').exists())
 

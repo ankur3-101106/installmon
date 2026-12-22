@@ -161,20 +161,20 @@ jobs:
           "${BINARY_PATH}" --version
           "${BINARY_PATH}" --help
 
-      - name: Package release archive
+      - name: Package release binary and archive
         env:
           RELEASE_TAG: ${{ needs.pre-release-verify.outputs.release_tag }}
         run: |
           ./scripts/build-release.sh "${{ matrix.target }}" "${RELEASE_TAG}" "${BINARY_PATH}"
-          ARCHIVE_NAME="installmon-${RELEASE_TAG}-${{ matrix.archive_target }}.tar.gz"
+          echo "ASSET_NAME=installmon-${RELEASE_TAG}-${{ matrix.archive_target }}" >> "$GITHUB_ENV"
 
-          echo "ARCHIVE_NAME=${ARCHIVE_NAME}" >> "$GITHUB_ENV"
-
-      - name: Upload target archive artifact
+      - name: Upload target release artifacts
         uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
         with:
-          name: ${{ env.ARCHIVE_NAME }}
-          path: dist/${{ env.ARCHIVE_NAME }}
+          name: ${{ env.ASSET_NAME }}
+          path: |
+            dist/${{ env.ASSET_NAME }}
+            dist/${{ env.ASSET_NAME }}.tar.gz
           if-no-files-found: error
 
   publish-release:
@@ -192,16 +192,16 @@ jobs:
         with:
           path: downloaded-artifacts
 
-      - name: Collate Release Archives & Compute SHA256SUMS
+      - name: Collate Release Binaries and Archives & Compute SHA256SUMS
         env:
           RELEASE_TAG: ${{ needs.pre-release-verify.outputs.release_tag }}
         run: |
           mkdir -p release-dist
-          find downloaded-artifacts -type f -name "installmon-*.tar.gz" -exec cp {} release-dist/ \;
+          find downloaded-artifacts -type f -name "installmon-*" -exec cp {} release-dist/ \;
 
           cd release-dist
           echo "Generated SHA256SUMS for release ${RELEASE_TAG}:"
-          sha256sum installmon-*.tar.gz > SHA256SUMS
+          sha256sum installmon-* > SHA256SUMS
           cat SHA256SUMS
 
           # Verify integrity of generated checksum file
