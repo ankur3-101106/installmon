@@ -22,7 +22,7 @@ Use a temporary or explicit development database when trying changes. Without
 ./scripts/check.sh
 ```
 
-The script checks documentation targets, shell syntax, identical installer copies,
+The script checks documentation targets, shell syntax, installer fixtures and wrapper help,
 formatting, strict Clippy, tests, release compilation, and simple CLI commands on a
 temporary database. It does not install binaries, change services, publish releases,
 or alter your normal database.
@@ -58,7 +58,8 @@ Run a single group with `cargo test -p installmon-tui` or
 
 Keep `Cargo.lock` in source control and use `--locked` in repeatable builds. Make
 intentional dependency updates separately from unrelated code changes. Run
-`cargo fmt --all` to apply Rust formatting. Keep both installer files identical.
+`cargo fmt --all` to apply Rust formatting. Keep installer logic in root `install.sh`;
+the compatibility entry point in `scripts/` delegates to it.
 
 For documentation-only work, run the documentation checker and review claims
 against the implementation; a full Rust rebuild is unnecessary.
@@ -79,8 +80,19 @@ branch pushes and pull requests targeting `main`.
 ```
 
 The script uses Cargo and an already configured target/linker. It does not install
-cross-compilation tools. It creates an archive containing the binary, license, README, contributor guides,
-and documentation, plus a `.sha256` file in ignored `dist/`.
+cross-compilation tools. It creates an archive containing the binary, installer,
+license, README, contributor guides, and documentation, plus a `.sha256` file in
+ignored `dist/`. `INSTALLMON_DIST_DIR` changes the output directory.
+
+Pass an existing binary as the third argument to package without rebuilding:
+
+```bash
+./scripts/build-release.sh x86_64-unknown-linux-gnu v0.1.0 target/release/installmon
+```
+
+Only the staged package copy is stripped. The supplied binary is kept unchanged.
+CI calls the same script after its target build, so local and CI archive layouts
+match.
 The GitHub release workflow separately uses `cross` for selected targets and
 publishes a combined `SHA256SUMS` file. Host smoke tests do not cover all architectures.
 

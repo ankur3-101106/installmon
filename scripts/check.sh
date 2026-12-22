@@ -9,7 +9,8 @@ python3 scripts/check-docs.py
 for script in install.sh scripts/*.sh; do
     bash -n "${script}"
 done
-cmp install.sh scripts/install.sh
+cmp <(./install.sh --help) <(./scripts/install.sh --help)
+python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked

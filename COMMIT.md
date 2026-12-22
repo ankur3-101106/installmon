@@ -127,10 +127,11 @@ smoke_dir=$(mktemp -d /tmp/installmon-smoke.XXXXXX)
 ./target/release/installmon --database "$smoke_dir/smoke.db" audit
 ```
 
-- For installer changes, run `bash -n install.sh scripts/install.sh` and
-  `cmp install.sh scripts/install.sh`. Keep both installer entry points identical.
-  Exercise changed download or fallback behavior with controlled fixtures when
-  possible; syntax checks alone do not verify installation behavior.
+- For installer changes, syntax-check each shell script and run
+  `python3 -m unittest discover -s scripts/tests -p 'test_*.py'`. The root
+  `install.sh` owns installation logic; `scripts/install.sh` delegates to it.
+  Keep their `--help` output consistent and exercise failures with fixtures.
+  Never weaken checksum enforcement to make a download test pass.
 - Add regression coverage for meaningful behavior changes, especially redaction,
   database persistence, scope selection, and monitoring. Avoid tests that only
   repeat implementation details.

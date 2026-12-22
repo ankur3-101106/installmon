@@ -27,7 +27,17 @@ cargo run --locked --bin installmon -- --database /tmp/installmon-demo.db tui
 Scanning adds existing executables to the inventory. Continuous monitoring starts
 only when you run the daemon or set up its service.
 
-For installation and first use, follow the [quick start](docs/getting-started/quickstart.md).
+To build and install this checkout in one step:
+
+```bash
+./install.sh --source --user --yes
+```
+
+Use `--system` for `/usr/local/bin`, or add `--service` to enable monitoring.
+The root installer also supports releases, local binaries, updates, and scoped
+removal. See the [installation guide](docs/getting-started/installation.md).
+
+For first use, follow the [quick start](docs/getting-started/quickstart.md).
 An older installed binary may have fewer commands than this checkout, even if both
 report version `0.1.0`. Check `installmon --help` when a command is missing.
 

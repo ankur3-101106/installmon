@@ -1,100 +1,146 @@
-# Installation
+# Installation and updates
 
 [Documentation](../README.md) → Installation
 
-Choose one installation method. A user installation is usually enough. A system
-installation makes the binary available to everyone but does not start monitoring.
+Use the root `install.sh` for installation, updates, and removal. It selects your
+user directory by default when run normally. Use `--system` for a shared binary.
+Run it as your regular user; it asks sudo only when system writes are needed.
 
-## Build from this checkout
-
-Requirements: Linux, Rust 1.89 or newer, Cargo, and a C compiler. SQLite is built
-with the application; the SQLite command-line program is not required to run it.
+## From this checkout
 
 ```bash
-cargo build --workspace --release --locked
-./target/release/installmon --version
-./target/release/installmon software --help
+./install.sh --source --user --yes
 ```
 
-Install for your user:
+This builds the current checkout with locked dependencies, checks the executable,
+and installs it to `~/.local/bin/installmon`. It does not pull Git changes or use an
+older published release. Requirements: Linux, Rust 1.89 or newer, Cargo, Python 3,
+and a C compiler for bundled SQLite. SQLite's command-line program is not required.
+
+For all users:
 
 ```bash
-mkdir -p "$HOME/.local/bin"
-install -m 0755 target/release/installmon "$HOME/.local/bin/installmon"
+./install.sh --source --system --yes
 ```
 
-Make sure `~/.local/bin` is in your `PATH`. Alternatively, install for all users:
+Without flags, `./install.sh` opens a short interactive flow. In a checkout, source
+mode is the default. `scripts/install.sh` forwards to this installer; there is no
+second copy of the installation logic.
+
+## From a published release
+
+Download the installer so you can inspect it, then run it:
 
 ```bash
-sudo install -m 0755 target/release/installmon /usr/local/bin/installmon
+curl -fsSL https://raw.githubusercontent.com/ankur3-101106/installmon/main/install.sh -o /tmp/installmon-install.sh
+bash /tmp/installmon-install.sh --release --user --yes
 ```
 
-`sudo` may ask for your password. Enter it in your terminal. Check which binary
-will run, especially if you have more than one copy:
+Outside a checkout, release mode is the default. Release installation needs Bash,
+`curl`, `tar`, and `sha256sum`; it does not require Rust or Python. The installer
+selects the CPU architecture, tries GNU then static musl on a glibc host, and uses
+musl on a musl host. Older standalone asset names are also supported.
+
+The release **must** include `SHA256SUMS` with an exact entry for the selected
+asset. Missing, malformed, duplicate, or mismatched checksums cause failure before
+the installed binary is replaced. The script then checks that the binary runs.
+Checksums provide integrity relative to the manifest, not independent publisher
+identity; see [security](../reference/security.md).
+
+Pin a version to avoid querying the latest-release API:
+
+```bash
+bash /tmp/installmon-install.sh --release --version v0.1.0 --user --yes
+```
+
+Published releases may have fewer commands than the current checkout. In particular,
+an old release may lack the current TUI or service support. Use `--source` from a
+checkout when you want the code you are developing.
+
+## Existing local binary or extracted archive
+
+To install an already built binary without rebuilding or downloading:
+
+```bash
+./install.sh --binary ./target/release/installmon --user --yes
+```
+
+Release archives include their installer. After verifying and extracting an archive,
+run `bash install.sh --binary ./installmon --user --yes` from its directory. An
+explicit local binary is trusted as supplied by you; the script checks execution
+but does not have a published manifest for that local file.
+
+## Options
+
+| Option | Purpose |
+| --- | --- |
+| `install` / `update` | Same install flow; update replaces the chosen binary |
+| `--source` / `--release` / `--binary PATH` | Select one source |
+| `--version TAG` | Pin a release; implies `--release` |
+| `--user` | Use `~/.local/bin`; run without sudo |
+| `--system` | Use `/usr/local/bin`; elevate only the required operations |
+| `--bin-dir /absolute/directory` | Change the binary directory |
+| `--service` | Set up/start monitoring, or restart a reported running daemon |
+| `--launch` | Open the TUI afterward; requires an interactive terminal |
+| `--yes` | Skip questions; required when no terminal is available |
+| `--help` | Show usage without installing, building, or querying a release |
+
+Source, release, and local-binary modes are mutually exclusive. Root defaults to
+system scope; user installation as root is refused. Interactive questions use the
+terminal rather than consuming a piped script. `NON_INTERACTIVE=true` and `CI`
+disable prompts but do not substitute for `--yes`.
+
+Updates stage the executable in a private directory on the destination filesystem,
+then rename it into place. Build, download, checksum, and execution failures leave
+the old binary in place. Temporary work is cleaned up. `TMPDIR` can select another
+working directory; it must permit execution for downloaded-binary checks.
+
+## Optional monitoring
+
+Monitoring is off by default during installation:
+
+```bash
+./install.sh --source --user --service --yes
+```
+
+`--system --service` configures system-scope monitoring. Without `--service`, a
+system-wide binary installation does not make your later commands use system scope.
+If the selected binary lacks service support, installation with `--service` fails
+before replacement. If setup/restart fails after replacement, the installer returns
+an error and states that the binary was installed. It does not claim monitoring is
+working. See [background monitoring](../operations/services.md).
+
+## Verify the selected copy
 
 ```bash
 command -v installmon
 installmon --help
-installmon software --help
-```
-
-You can also install the CLI through Cargo from the repository root:
-
-```bash
-cargo install --locked --path crates/cli
-```
-
-That normally installs into `~/.cargo/bin`.
-
-## Interactive release installer
-
-The root installer downloads a published GitHub release. You can inspect the script
-before running it:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/ankur3-101106/installmon/main/install.sh -o /tmp/installmon-install.sh
-bash /tmp/installmon-install.sh
-```
-
-The menu supports installation/update and removal. It detects architecture and libc,
-tries a GNU binary on glibc hosts with a musl fallback, and tests binary execution.
-It offers user or system installation and optional background service setup.
-
-When a checksum is available and matches an asset entry, the installer checks it.
-Missing checksum metadata can be skipped by the current script, so verification is
-not guaranteed for every release. See [privacy and security](../reference/security.md).
-An older release may not include the daemon, service commands, or current TUI.
-
-Both `install.sh` and `scripts/install.sh` currently contain the same installer.
-Automated checks reject differences. The root path is the documented download URL.
-
-## After installation
-
-```bash
 installmon status --json
-installmon scan
-installmon tui
 ```
 
-Set up a daemon separately using the [service guide](../operations/services.md).
+The installer reports when PATH selects another copy. It prints the exact installed
+path and does not edit your shell startup files. Add the chosen directory to PATH,
+or run that path directly.
 
-## Remove an installation
-
-Stop and remove the matching service first, if you set one up:
+## Remove one installation
 
 ```bash
-installmon service uninstall
+./install.sh uninstall --user --yes
+# Or remove the system installation and system-scope service:
+./install.sh uninstall --system --yes
 ```
 
-For a system service, use `sudo installmon --system service uninstall`. Check its
-status afterward; some stop/uninstall errors are still suppressed by the service
-implementation. Then remove the specific installed binary you chose:
+Supply the same `--bin-dir` when removing a custom installation. Removal addresses
+the selected scope's service and chosen binary path. It keeps databases, history,
+and other binary copies. It does not use `killall`, delete `/usr/bin/installmon`, or
+purge data. There is one built-in service per scope, not one per binary copy.
 
-```bash
-rm "$HOME/.local/bin/installmon"
-# Or, for a system installation:
-sudo rm /usr/local/bin/installmon
-```
+The service implementation still has [lifecycle limits](../reference/limitations.md).
+Inspect status/logs when diagnosing a failed stop; the installer cannot make the
+underlying service helper a complete process supervisor.
 
-Keep the database if you want the historical inventory. Do not delete it as part
-of a routine binary update. See [backups and stored data](../operations/data.md).
+## Manual Cargo installation
+
+You can still use `cargo install --locked --path crates/cli` from the repository
+root. That normally installs into `~/.cargo/bin`; it is a separate binary location
+from the shell installer's default. Use Cargo's uninstall command for that copy.

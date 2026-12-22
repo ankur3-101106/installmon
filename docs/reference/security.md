@@ -41,8 +41,10 @@ service. Records are local. Installation and release tooling use the network to
 download dependencies or binaries; copying or exporting data is a separate action.
 
 Release SHA-256 checksums detect changes relative to the checksum list you obtained.
-They do not independently establish publisher authenticity. The installer currently
-allows missing checksum metadata, although it rejects a mismatch when checked.
+They do not independently establish publisher authenticity. The installer requires an exact checksum-manifest entry for downloaded assets and
+rejects missing, duplicate, malformed, or mismatched checksums before replacement.
+Explicit source builds and `--binary` installs use your local input instead of a
+published release manifest.
 
 Related: [configuration](../operations/configuration.md),
 [database](database.md), [current limits](limitations.md).

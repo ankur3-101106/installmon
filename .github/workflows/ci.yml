@@ -47,7 +47,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: python3 scripts/check-docs.py
       - run: for script in install.sh scripts/*.sh; do bash -n "$script"; done
-      - run: cmp install.sh scripts/install.sh
+      - run: cmp <(./install.sh --help) <(./scripts/install.sh --help)
+      - run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 
   test:
     name: Workspace Unit & Integration Tests

@@ -1,548 +1,292 @@
 #!/usr/bin/env bash
-# ==============================================================================
-# InstallMon - Unified Lifecycle Assistant (Install / Update / Uninstall)
-#
-# Single-command installation, updating, and uninstallation for InstallMon on Linux.
-# Detects CPU architecture, distribution, libc, and environment automatically.
-#
-# Usage:
-#   curl -fsSL https://raw.githubusercontent.com/ankur3-101106/installmon/main/install.sh | bash
-#
-# Repository: https://github.com/ankur3-101106/installmon
-# ==============================================================================
-
+# Canonical, self-contained installer. Usable from a checkout or curl | bash.
 set -euo pipefail
 
-REPO="ankur3-101106/installmon"
-GITHUB_BASE="https://github.com/${REPO}"
-GITHUB_API="https://api.github.com/repos/${REPO}"
-DEFAULT_VERSION="v0.1.0"
+REPOSITORY="https://github.com/ankur3-101106/installmon"
+API="https://api.github.com/repos/ankur3-101106/installmon"
+action=install
+action_seen=""
+mode=auto
+scope=""
+bin_dir=""
+version=""
+binary=""
+with_service=false
+launch=false
+assume_yes=false
+interactive=false
+work_dir=""
+staging_dir=""
+checkout=""
+original_argc=$#
 
-# Terminal formatting & colors
-if [[ -t 1 ]] && [[ -z "${NO_COLOR:-}" ]]; then
-    C_RESET="\033[0m"
-    C_BOLD="\033[1m"
-    C_GREEN="\033[32m"
-    C_BLUE="\033[34m"
-    C_CYAN="\033[36m"
-    C_YELLOW="\033[33m"
-    C_RED="\033[31m"
-    C_DIM="\033[2m"
-else
-    C_RESET=""
-    C_BOLD=""
-    C_GREEN=""
-    C_BLUE=""
-    C_CYAN=""
-    C_YELLOW=""
-    C_RED=""
-    C_DIM=""
+info() { printf '[info] %s\n' "$*" >&2; }
+die() { printf '[error] %s\n' "$*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || die "Required command not found: $1"; }
+value() { [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || die "$1 needs a value"; }
+choose_mode() { [[ "$mode" == auto || "$mode" == "$1" ]] || die 'Choose only one of --source, --release, or --binary'; mode="$1"; }
+choose_action() { [[ -z "$action_seen" || "$action_seen" == "$1" ]] || die 'Choose one action: install, update, or uninstall'; action="$1"; action_seen="$1"; }
+choose_scope() { [[ -z "$scope" || "$scope" == "$1" ]] || die 'Choose either --user or --system'; scope="$1"; }
+
+usage() {
+    cat <<'HELP'
+InstallMon installer
+
+Usage: bash install.sh [install|update|uninstall] [OPTIONS]
+
+  --source          Build this checkout (default when a checkout is available)
+  --release         Download a published release (default outside a checkout)
+  --version TAG     Pin a release, for example v0.1.0 (implies --release)
+  --binary PATH     Install an existing local binary without rebuilding
+  --user            Install to ~/.local/bin (normal-user default)
+  --system          Install to /usr/local/bin using sudo when needed
+  --bin-dir DIR     Override the binary directory; use an absolute path
+  --service         Set up/start monitoring, or restart an existing daemon
+  --launch          Open the TUI after installation
+  --yes, -y         Use the stated/default choices without prompts
+  --help, -h        Show this help without installing anything
+
+Examples:
+  ./install.sh --source --user --yes
+  ./install.sh --source --system --service --yes
+  bash install.sh --release --version v0.1.0 --user --yes
+  ./install.sh --binary ./target/release/installmon --user --yes
+  ./install.sh uninstall --user --yes
+
+Install and update use the same flow. Uninstall removes only the selected
+installation and service; databases and other binary copies are kept.
+HELP
+}
+
+as_root() {
+    if [[ "$scope" == system && $EUID -ne 0 ]]; then sudo -- "$@"; else "$@"; fi
+}
+scoped() {
+    local executable="$1"; shift
+    if [[ "$scope" == system ]]; then as_root "$executable" --system "$@"; else "$executable" "$@"; fi
+}
+cleanup() {
+    local result=$?
+    if [[ -n "$staging_dir" ]]; then as_root rm -rf -- "$staging_dir" || true; fi
+    if [[ -n "$work_dir" ]]; then rm -rf -- "$work_dir"; fi
+    return "$result"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+prompt() {
+    local reply
+    printf '%s [%s]: ' "$1" "$2" >&3
+    read -r reply <&3 || die 'Input closed; use --yes for unattended installation'
+    reply="${reply:-$2}"
+    printf '%s\n' "${reply,,}"
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        install|update|uninstall) choose_action "$1" ;;
+        --install|-i) choose_action install ;;
+        --uninstall|-u) choose_action uninstall ;;
+        --source) choose_mode source ;;
+        --release) choose_mode release ;;
+        --binary) value "$@"; choose_mode binary; binary="$2"; shift ;;
+        --version) value "$@"; choose_mode release; version="$2"; shift ;;
+        --user) choose_scope user ;;
+        --system) choose_scope system ;;
+        --bin-dir) value "$@"; bin_dir="$2"; shift ;;
+        --service) with_service=true ;;
+        --launch) launch=true ;;
+        --yes|-y) assume_yes=true ;;
+        --help|-h) usage; exit 0 ;;
+        *) die "Unknown option: $1. Use --help." ;;
+    esac
+    shift
+done
+
+[[ "$(uname -s)" == Linux ]] || die 'InstallMon supports Linux only'
+if [[ -z "${CI:-}" && "${NON_INTERACTIVE:-false}" != true ]] && { exec 3<>/dev/tty; } 2>/dev/null; then
+    interactive=true
+fi
+if ! "$assume_yes" && ! "$interactive"; then die 'No terminal available. Pass --yes and explicit options for unattended use.'; fi
+if [[ $original_argc -eq 0 ]] && ! "$assume_yes"; then
+    choice="$(prompt 'Action: install, update, uninstall, or exit' install)"
+    case "$choice" in install|update|uninstall) action="$choice" ;; exit) exit 0 ;; *) die "Unknown action: $choice" ;; esac
+fi
+if [[ -z "$scope" ]]; then
+    scope=user
+    if [[ $EUID -eq 0 ]]; then scope=system; fi
+    if ! "$assume_yes"; then scope="$(prompt 'Scope: user or system' "$scope")"; fi
+fi
+[[ "$scope" == user || "$scope" == system ]] || die 'Scope must be user or system'
+[[ "$scope" != user || $EUID -ne 0 ]] || die 'Run --user without sudo; use --system when running as root'
+if [[ -z "$bin_dir" ]]; then
+    if [[ "$scope" == system ]]; then bin_dir=/usr/local/bin; else bin_dir="${HOME:?HOME is required for user installation}/.local/bin"; fi
+fi
+[[ "$bin_dir" == /* && "$bin_dir" != / ]] || die '--bin-dir must name an absolute directory other than /'
+bin_dir="${bin_dir%/}"
+destination="$bin_dir/installmon"
+authorize() {
+    if [[ "$scope" == system && $EUID -ne 0 ]]; then
+        need sudo
+        sudo -v || die 'Could not authorize system installation with sudo'
+    fi
+}
+if "$launch" && ! "$interactive"; then die '--launch requires an interactive terminal'; fi
+if [[ "$action" == uninstall && ( "$mode" != auto || "$with_service" == true || "$launch" == true ) ]]; then
+    die 'Uninstall accepts only scope, --bin-dir, and --yes options'
 fi
 
-print_banner() {
-    clear 2>/dev/null || true
-    echo -e "${C_CYAN}${C_BOLD}"
-    cat <<'EOF'
-  ___           _        _ _ __  __             
- |_ _|_ __  ___| |_ __ _| | |  \/  | ___  _ __  
-  | || '_ \/ __| __/ _` | | | |\/| |/ _ \| '_ \ 
-  | || | | \__ \ || (_| | | | |  | | (_) | | | |
- |___|_| |_|___/\__\__,_|_|_|_|  |_|\___/|_| |_|
-EOF
-    echo -e "${C_RESET}"
-    echo -e " ${C_BOLD}Linux Software Installation Monitoring & Provenance Tracking${C_RESET}"
-    echo -e " ${C_DIM}Unified Lifecycle Assistant (Install • Update • Uninstall)${C_RESET}"
-    echo "=================================================================="
-}
-
-log_info() {
-    echo -e " ${C_BLUE}${C_BOLD}[+]${C_RESET} $*"
-}
-
-log_success() {
-    echo -e " ${C_GREEN}${C_BOLD}[✓]${C_RESET} $*"
-}
-
-log_warn() {
-    echo -e " ${C_YELLOW}${C_BOLD}[!]${C_RESET} $*"
-}
-
-log_error() {
-    echo -e " ${C_RED}${C_BOLD}[✗]${C_RESET} $*" >&2
-}
-
-# Prompt user for input, supporting interactive terminals, piped input, and curl | bash
-prompt_user() {
-    local prompt_text="$1"
-    local default_value="$2"
-    local input=""
-
-    echo -ne " ${C_YELLOW}${C_BOLD}[?]${C_RESET} ${prompt_text} " >&2
-
-    # Non-interactive fallback
-    if [[ "${NON_INTERACTIVE:-false}" == "true" ]] || [[ -n "${CI:-}" ]]; then
-        echo "${default_value}" >&2
-        echo "${default_value}"
-        return
+if [[ "$action" == uninstall ]]; then
+    info "Remove $destination; keep databases and other installations"
+    if ! "$assume_yes" && [[ "$(prompt 'Remove this installation? y/n' n)" != y ]]; then info 'Cancelled'; exit 0; fi
+    authorize
+    # Stop only this scope's systemd unit; never kill every process named installmon.
+    unit="${HOME:-}/.config/systemd/user/installmon.service"
+    systemctl_args=(--user)
+    if [[ "$scope" == system ]]; then unit=/etc/systemd/system/installmon.service; systemctl_args=(); fi
+    if [[ -f "$unit" ]]; then
+        need systemctl
+        as_root systemctl "${systemctl_args[@]}" disable --now installmon || die 'Service removal failed; binary kept'
+        as_root rm -f -- "$unit"
+        as_root systemctl "${systemctl_args[@]}" daemon-reload
     fi
-
-    if [[ -t 0 ]]; then
-        read -r input || true
-    elif read -t 0 2>/dev/null; then
-        read -r input || true
-    elif [[ -r /dev/tty ]]; then
-        read -r input </dev/tty || true
-    else
-        input="${default_value}"
-        echo "${default_value}" >&2
-    fi
-
-    if [[ -z "${input}" ]]; then
-        echo "${default_value}"
-    else
-        echo "${input}"
-    fi
-}
-
-# ==============================================================================
-# System & Hardware Detection
-# ==============================================================================
-detect_system() {
-    log_info "Detecting system specifications..."
-
-    # 1. Operating System
-    OS_NAME="$(uname -s)"
-    if [[ "${OS_NAME}" != "Linux" ]]; then
-        log_error "InstallMon currently supports Linux only. Detected OS: ${OS_NAME}."
-        exit 1
-    fi
-
-    # 2. CPU Architecture
-    RAW_ARCH="$(uname -m)"
-    case "${RAW_ARCH}" in
-        x86_64|amd64)
-            TARGET_ARCH="x86_64"
-            ;;
-        aarch64|arm64)
-            TARGET_ARCH="aarch64"
-            ;;
-        *)
-            log_error "Unsupported CPU architecture: '${RAW_ARCH}'. InstallMon supports x86_64 and aarch64 (ARM 64-bit)."
-            exit 1
-            ;;
-    esac
-
-    # 3. Distribution Identification
-    DISTRO_NAME="Linux"
-    DISTRO_ID="unknown"
-    if [[ -f /etc/os-release ]]; then
-        # shellcheck disable=SC1091
-        DISTRO_NAME="$(grep -E '^NAME=' /etc/os-release | cut -d= -f2 | tr -d '"')"
-        DISTRO_ID="$(grep -E '^ID=' /etc/os-release | cut -d= -f2 | tr -d '"')"
-    fi
-
-    # 4. Standard C Library (libc)
-    DETECTED_LIBC="glibc"
-    if [[ "${DISTRO_ID}" == "alpine" ]] || ldd --version 2>&1 | grep -qi "musl" || ls /lib/ld-musl* >/dev/null 2>&1; then
-        DETECTED_LIBC="musl"
-    fi
-
-    # 5. Init System
-    INIT_SYSTEM="unknown"
-    if [[ -d /run/systemd/system ]]; then
-        INIT_SYSTEM="systemd"
-    elif command -v systemctl >/dev/null 2>&1; then
-        INIT_SYSTEM="systemd (inactive / container)"
-    elif [[ -d /run/openrc ]]; then
-        INIT_SYSTEM="OpenRC"
-    elif [[ -d /run/runit ]] || [[ -d /etc/runit ]]; then
-        INIT_SYSTEM="runit"
-    fi
-
-    # 6. Environment
-    HOST_ENV="Bare Metal"
-    if [[ -n "${WSL_DISTRO_NAME:-}" ]] || uname -r | grep -qi "microsoft"; then
-        HOST_ENV="WSL2 (Windows Subsystem for Linux)"
-    elif [[ -f /.dockerenv ]]; then
-        HOST_ENV="Docker Container"
-    elif [[ -f /run/.containerenv ]]; then
-        HOST_ENV="Podman Container"
-    fi
-
-    # Select release target triple matching host libc (with static musl fallback)
-    if [[ "${DETECTED_LIBC}" == "glibc" ]]; then
-        TARGET_TRIPLE="${TARGET_ARCH}-unknown-linux-gnu"
-        TARGET_DESC="Native glibc, with static musl fallback"
-    else
-        TARGET_TRIPLE="${TARGET_ARCH}-unknown-linux-musl"
-        TARGET_DESC="Static - zero dependencies"
-    fi
-
-    echo "     * OS & Kernel    : Linux ($(uname -r))"
-    echo "     * Architecture   : ${TARGET_ARCH} (${RAW_ARCH})"
-    echo "     * Distribution   : ${DISTRO_NAME}"
-    echo "     * C Library      : ${DETECTED_LIBC}"
-    echo "     * Init System    : ${INIT_SYSTEM}"
-    echo "     * Environment    : ${HOST_ENV}"
-    echo "     * Recommended    : ${TARGET_TRIPLE} (${TARGET_DESC})"
-    echo ""
-}
-
-# Check if installmon is currently installed
-check_installation_status() {
-    EXISTING_BIN=""
-    EXISTING_VER=""
-    for p in "${HOME}/.local/bin/installmon" "/usr/local/bin/installmon" "/usr/bin/installmon"; do
-        if [[ -x "$p" ]]; then
-            EXISTING_BIN="$p"
-            EXISTING_VER="$("${EXISTING_BIN}" --version 2>/dev/null || echo "installed")"
-            break
+    if [[ -x "$destination" ]] && "$destination" service --help >/dev/null 2>&1; then
+        scoped "$destination" service uninstall || die 'Service removal failed; binary kept'
+        if scoped "$destination" service status --json | grep -Eq '"state"[[:space:]]*:[[:space:]]*"Running"'; then
+            die 'Monitoring is still reported running; binary kept'
         fi
+    fi
+    as_root rm -f -- "$destination"
+    info 'Uninstalled. Databases and tracking history were preserved.'
+    exit 0
+fi
+
+# A checkout is recognized by its CLI package, not just a generic Cargo manifest.
+is_checkout() {
+    [[ -f "$1/Cargo.toml" && -f "$1/crates/cli/Cargo.toml" ]] &&
+        grep -Eq '^name[[:space:]]*=[[:space:]]*"installmon-cli"' "$1/crates/cli/Cargo.toml"
+}
+script_file="${BASH_SOURCE[0]:-}"
+if [[ -n "$script_file" && -f "$script_file" ]]; then
+    script_dir="$(cd -- "$(dirname -- "$script_file")" && pwd -P)"
+    if is_checkout "$script_dir"; then checkout="$script_dir"; fi
+fi
+if [[ -z "$checkout" ]] && is_checkout "$PWD"; then checkout="$PWD"; fi
+if [[ -z "$checkout" ]] && command -v git >/dev/null 2>&1; then
+    git_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+    if [[ -n "$git_root" ]] && is_checkout "$git_root"; then checkout="$git_root"; fi
+fi
+if [[ "$mode" == auto ]]; then
+    if [[ -n "$checkout" ]]; then mode=source; else mode=release; fi
+fi
+[[ "$mode" != source || -n "$checkout" ]] || die '--source must run from an InstallMon checkout'
+info "Mode: $mode | Scope: $scope | Destination: $destination"
+if ! "$assume_yes"; then
+    if ! "$with_service" && [[ "$(prompt 'Enable background monitoring? y/n' n)" == y ]]; then with_service=true; fi
+    [[ "$(prompt 'Proceed? y/n' y)" == y ]] || { info 'Cancelled'; exit 0; }
+fi
+need mktemp
+need install
+work_dir="$(mktemp -d "${TMPDIR:-/tmp}/installmon-install.XXXXXX")"
+
+fetch() {
+    curl --proto '=https' --tlsv1.2 -fsSL --retry 2 --connect-timeout 15 --max-time 120 "$1" -o "$2"
+}
+
+if [[ "$mode" == source ]]; then
+    need cargo
+    need python3
+    info "Building locked release binary from $checkout"
+    build_result=0
+    cargo build --release --locked --bin installmon --manifest-path "$checkout/Cargo.toml" \
+        --message-format=json-render-diagnostics >"$work_dir/build.json" || build_result=$?
+    # Cargo reports the real artifact path, including custom target directories.
+    binary="$(python3 - "$work_dir/build.json" <<'PY'
+import json, sys
+binary = ''
+for line in open(sys.argv[1]):
+    try:
+        message = json.loads(line)
+    except ValueError:
+        print(line, end='', file=sys.stderr)
+        continue
+    if message.get('reason') == 'compiler-message':
+        print(message['message'].get('rendered', ''), end='', file=sys.stderr)
+    if message.get('reason') == 'compiler-artifact' and message.get('target', {}).get('name') == 'installmon':
+        binary = message.get('executable') or binary
+print(binary)
+PY
+)"
+    [[ $build_result -eq 0 && -n "$binary" ]] || die 'Cargo build failed; installed binary was not changed'
+elif [[ "$mode" == release ]]; then
+    need curl; need tar; need sha256sum
+    if [[ -z "$version" ]]; then
+        fetch "$API/releases/latest" "$work_dir/release.json" || die 'Could not read the latest release; retry or pin --version'
+        version="$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$work_dir/release.json")"
+    fi
+    [[ "$version" == v* ]] || version="v$version"
+    [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || die 'Release version must look like v1.2.3 or v1.2.3-rc.1'
+    case "$(uname -m)" in x86_64|amd64) architecture=x86_64 ;; aarch64|arm64) architecture=aarch64 ;; *) die 'Release binaries support x86_64 and aarch64' ;; esac
+    libc="$(ldd --version 2>&1 || true)"
+    candidates=()
+    if [[ "$libc" != *musl* ]] && ! compgen -G '/lib/ld-musl-*' >/dev/null; then
+        candidates+=("installmon-$version-$architecture-unknown-linux-gnu.tar.gz")
+    fi
+    candidates+=("installmon-$version-$architecture-unknown-linux-musl.tar.gz" "installmon-linux-$architecture")
+    base="$REPOSITORY/releases/download/$version"
+    fetch "$base/SHA256SUMS" "$work_dir/SHA256SUMS" || die 'Release checksum manifest is required; no binary was installed'
+    for asset in "${candidates[@]}"; do
+        expected="$(awk -v name="$asset" '$2 == name || $2 == "*" name {print $1}' "$work_dir/SHA256SUMS")"
+        [[ -n "$expected" ]] || continue
+        [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] || die "Invalid or duplicate checksum entry for $asset"
+        info "Trying $asset"
+        fetch "$base/$asset" "$work_dir/$asset" || continue
+        actual="$(sha256sum "$work_dir/$asset")"; actual="${actual%% *}"
+        [[ "$actual" == "${expected,,}" ]] || die "Checksum mismatch for $asset; installed binary was not changed"
+        candidate="$work_dir/candidate"
+        if [[ "$asset" == *.tar.gz ]]; then
+            # Extract only the executable to stdout, not arbitrary archive paths.
+            if ! tar -xOzf "$work_dir/$asset" installmon >"$candidate" 2>/dev/null; then
+                tar -xOzf "$work_dir/$asset" ./installmon >"$candidate" || die "No installmon binary in $asset"
+            fi
+        else cp -- "$work_dir/$asset" "$candidate"; fi
+        chmod 0755 "$candidate"
+        if "$candidate" --version >/dev/null 2>&1; then binary="$candidate"; break; fi
+        info "$asset could not run on this host; trying the next compatible asset"
     done
+    [[ -n "$binary" ]] || die 'No checksum-listed release binary could run; check architecture, libc, and executable temporary storage'
+fi
 
-    # Resolve latest available release tag
-    LATEST_VERSION=""
-    if command -v curl >/dev/null 2>&1; then
-        LATEST_VERSION="$(curl -sSfL -H "Accept: application/vnd.github.v3+json" "${GITHUB_API}/releases/latest" 2>/dev/null | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4 || true)"
-    fi
-    if [[ -z "${LATEST_VERSION}" ]]; then
-        LATEST_VERSION="${DEFAULT_VERSION}"
-    fi
+[[ "$binary" == /* ]] || binary="$PWD/$binary"
+[[ -f "$binary" ]] || die "Binary not found: $binary"
+installed_version="$("$binary" --version 2>&1)" || die 'Selected binary cannot run; installed binary was not changed'
+running=false
+if "$with_service"; then
+    "$binary" service --help >/dev/null 2>&1 || die 'This binary has no service command; choose a build with background monitoring support'
+fi
+authorize
+if "$with_service"; then
+    service_status="$(scoped "$binary" service status --json)" || die 'Could not inspect monitoring state; installed binary was not changed'
+    if grep -Eq '"state"[[:space:]]*:[[:space:]]*"Running"' <<<"$service_status"; then running=true; fi
+fi
 
-    if [[ -n "${EXISTING_BIN}" ]]; then
-        log_info "Status: Installed at ${C_BOLD}${EXISTING_BIN}${C_RESET} (${EXISTING_VER})"
-        echo "     * Latest Release : ${LATEST_VERSION}"
-    else
-        log_info "Status: Not currently installed on this system."
-        echo "     * Available Release: ${LATEST_VERSION}"
-    fi
-    echo ""
-}
-
-# ==============================================================================
-# Installation Routine
-# ==============================================================================
-install_installmon() {
-    echo -e "${C_BOLD}--- Installation Setup ---${C_RESET}"
-    echo " Choose installation location:"
-    echo "   1) User Mode (~/.local/bin)     - Recommended (no root / sudo required)"
-    echo "   2) System Mode (/usr/local/bin) - System-wide (requires root / sudo)"
-    local scope_choice
-    scope_choice="$(prompt_user "Enter choice [1-2]" "1")"
-
-    local install_dir="${HOME}/.local/bin"
-    local is_system=false
-
-    if [[ "${scope_choice}" == "2" ]]; then
-        install_dir="/usr/local/bin"
-        is_system=true
-    fi
-
-    echo ""
-    log_info "Destination: ${install_dir}/installmon"
-
-    # Background service prompt
-    echo ""
-    local enable_service_prompt
-    enable_service_prompt="$(prompt_user "Configure continuous background monitoring service? (y/n)" "y")"
-    local with_service=false
-    if [[ "${enable_service_prompt}" =~ ^[Yy] ]]; then
-        with_service=true
-    fi
-
-    # Confirmation prompt
-    echo ""
-    local confirm_install
-    confirm_install="$(prompt_user "Install InstallMon ${LATEST_VERSION} now? (Y/n)" "y")"
-    if [[ ! "${confirm_install}" =~ ^[Yy] ]]; then
-        log_warn "Installation cancelled."
-        exit 0
-    fi
-
-    echo ""
-    log_info "Fetching release package from GitHub Releases (${LATEST_VERSION})..."
-
-    TMP_DIR="$(mktemp -d -t installmon-install.XXXXXX)"
-    trap 'rm -rf "${TMP_DIR:-}"' EXIT INT TERM
-
-    local checksums_url="${GITHUB_BASE}/releases/download/${LATEST_VERSION}/SHA256SUMS"
-    curl -fsSL --retry 3 "${checksums_url}" -o "${TMP_DIR}/SHA256SUMS" 2>/dev/null || true
-
-    # Candidate release assets in order of preference:
-    # 1. Host-matching target triple (gnu on glibc hosts, musl on musl hosts)
-    # 2. Universal static musl tarball fallback
-    # 3. Standalone direct binary format (used in v0.1.0 release assets)
-    local candidate_assets=()
-    if [[ "${DETECTED_LIBC}" == "glibc" ]]; then
-        candidate_assets+=(
-            "installmon-${LATEST_VERSION}-${TARGET_ARCH}-unknown-linux-gnu.tar.gz"
-            "installmon-${LATEST_VERSION}-${TARGET_ARCH}-unknown-linux-musl.tar.gz"
-            "installmon-linux-${TARGET_ARCH}"
-        )
-    else
-        candidate_assets+=(
-            "installmon-${LATEST_VERSION}-${TARGET_ARCH}-unknown-linux-musl.tar.gz"
-            "installmon-linux-${TARGET_ARCH}"
-        )
-    fi
-
-    local downloaded_asset=""
-
-    for asset in "${candidate_assets[@]}"; do
-        local try_url="${GITHUB_BASE}/releases/download/${LATEST_VERSION}/${asset}"
-        local is_tarball=false
-        log_info "Checking release asset: ${asset}..."
-        if curl -fsSL --retry 2 "${try_url}" -o "${TMP_DIR}/${asset}" 2>/dev/null; then
-            if [[ -s "${TMP_DIR}/${asset}" ]]; then
-                if [[ "${asset}" == *.tar.gz ]]; then
-                    is_tarball=true
-                fi
-                log_success "Downloaded: ${asset}"
-
-                log_info "Verifying cryptographic SHA-256 checksum..."
-                if [[ -f "${TMP_DIR}/SHA256SUMS" ]]; then
-                    local expected_hash
-                    expected_hash="$(grep -F "${asset}" "${TMP_DIR}/SHA256SUMS" | awk '{print $1}' | head -1 || true)"
-                    if [[ -n "${expected_hash}" ]]; then
-                        local actual_hash
-                        actual_hash="$(sha256sum "${TMP_DIR}/${asset}" | awk '{print $1}')"
-                        if [[ "${expected_hash}" != "${actual_hash}" ]]; then
-                            log_error "Checksum mismatch for ${asset}!\nExpected: ${expected_hash}\nActual:   ${actual_hash}"
-                            exit 1
-                        fi
-                        log_success "Checksum verified: ${actual_hash:0:16}..."
-                    else
-                        log_warn "Asset '${asset}' not listed in SHA256SUMS; skipping strict hash check."
-                    fi
-                fi
-
-                if [[ "${is_tarball}" == "true" ]]; then
-                    log_info "Extracting binary from archive..."
-                    tar -xzf "${TMP_DIR}/${asset}" -C "${TMP_DIR}"
-                else
-                    log_info "Preparing standalone binary..."
-                    cp -f "${TMP_DIR}/${asset}" "${TMP_DIR}/installmon"
-                fi
-                chmod +x "${TMP_DIR}/installmon"
-
-                # Verify binary runs on host (e.g. catches older host glibc vs gnu binary)
-                if "${TMP_DIR}/installmon" --version >/dev/null 2>&1; then
-                    downloaded_asset="${asset}"
-                    break
-                else
-                    log_warn "Asset '${asset}' could not run on this host (likely incompatible libc); trying fallback..."
-                    rm -f "${TMP_DIR}/installmon"
-                fi
-            fi
-        fi
-    done
-
-    if [[ -z "${downloaded_asset}" ]]; then
-        log_error "Could not find a working release asset for ${TARGET_ARCH} in release ${LATEST_VERSION}."
-        exit 1
-    fi
-
-    log_info "Placing binary in ${install_dir}/installmon..."
-    if [[ "${is_system}" == "true" ]] && [[ $EUID -ne 0 ]]; then
-        sudo mkdir -p "${install_dir}"
-        sudo install -m 0755 "${TMP_DIR}/installmon" "${install_dir}/installmon"
-    else
-        mkdir -p "${install_dir}"
-        install -m 0755 "${TMP_DIR}/installmon" "${install_dir}/installmon"
-    fi
-
-    log_success "InstallMon installed successfully!"
-    "${install_dir}/installmon" --version
-
-    # Check PATH
-    if ! echo "${PATH}" | tr ':' '\n' | grep -qx "${install_dir}"; then
-        echo ""
-        log_warn "'${install_dir}' is not in your current PATH."
-        echo "     Add this to your ~/.bashrc or ~/.zshrc:"
-        echo -e "     ${C_CYAN}export PATH=\"${install_dir}:\$PATH\"${C_RESET}"
-    fi
-
-    # Background service setup
-    if [[ "${with_service}" == "true" ]]; then
-        echo ""
-        log_info "Initializing background monitoring service..."
-        if ! "${install_dir}/installmon" service --help >/dev/null 2>&1; then
-            log_warn "Installed release (${LATEST_VERSION}) does not include the 'service'/'daemon' subcommands yet."
-            if [[ "${is_system}" == "true" ]]; then
-                echo "     To use background service monitoring now, build from main:"
-                echo -e "     ${C_CYAN}cargo build --workspace --release --locked && sudo install -m 0755 target/release/installmon ${install_dir}/installmon${C_RESET}"
-            else
-                echo "     To use background service monitoring now, build from main:"
-                echo -e "     ${C_CYAN}cargo build --workspace --release --locked && install -m 0755 target/release/installmon ${install_dir}/installmon${C_RESET}"
-            fi
-        else
-            local svc_ok=true
-            if [[ "${is_system}" == "true" ]] && [[ $EUID -ne 0 ]]; then
-                sudo "${install_dir}/installmon" --system service setup || svc_ok=false
-            elif [[ "${is_system}" == "true" ]]; then
-                "${install_dir}/installmon" --system service setup || svc_ok=false
-            else
-                "${install_dir}/installmon" service setup || svc_ok=false
-            fi
-
-            if [[ "${svc_ok}" != "true" ]]; then
-                log_warn "Background service setup reported an error. Check details above or run 'installmon service status'."
-            fi
-        fi
-    fi
-
-    # Launch TUI prompt
-    echo ""
-    local launch_tui
-    launch_tui="$(prompt_user "Launch interactive InstallMon TUI dashboard now? (y/n)" "n")"
-    if [[ "${launch_tui}" =~ ^[Yy] ]]; then
-        exec "${install_dir}/installmon"
-    else
-        echo ""
-        echo "=================================================================="
-        log_success "Setup complete! Run InstallMon anytime with:"
-        echo -e "     ${C_CYAN}${C_BOLD}${install_dir}/installmon${C_RESET}"
-        echo "=================================================================="
-    fi
-}
-
-# ==============================================================================
-# Uninstallation Routine
-# ==============================================================================
-uninstall_installmon() {
-    echo -e "${C_BOLD}--- Uninstallation ---${C_RESET}"
-    echo ""
-
-    local confirm
-    confirm="$(prompt_user "Are you sure you want to uninstall InstallMon? (y/n)" "n")"
-    if [[ ! "${confirm}" =~ ^[Yy] ]]; then
-        log_info "Uninstallation cancelled."
-        exit 0
-    fi
-
-    echo ""
-    log_info "Stopping active services and systemd units..."
-
-    # Stop active services
-    if [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1; then
-        systemctl --user stop installmon >/dev/null 2>&1 || true
-        if [[ $EUID -eq 0 ]]; then
-            systemctl stop installmon >/dev/null 2>&1 || true
-        fi
-    fi
-
-    # Remove unit files
-    local user_unit="${HOME}/.config/systemd/user/installmon.service"
-    if [[ -f "${user_unit}" ]]; then
-        rm -f "${user_unit}"
-        [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1 && systemctl --user daemon-reload || true
-        log_success "Removed user service unit"
-    fi
-
-    local sys_unit="/etc/systemd/system/installmon.service"
-    if [[ -f "${sys_unit}" ]]; then
-        if [[ $EUID -eq 0 ]]; then
-            rm -f "${sys_unit}"
-            [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1 && systemctl daemon-reload || true
-            log_success "Removed system service unit"
-        else
-            log_warn "System unit at ${sys_unit} requires root. Run with sudo to remove."
-        fi
-    fi
-
-    # Terminate lingering background processes
-    if pgrep -x installmon >/dev/null 2>&1; then
-        killall -SIGTERM installmon 2>/dev/null || true
-    fi
-
-    # Delete executable binaries
-    log_info "Removing executable binaries..."
-    for bin_path in "${HOME}/.local/bin/installmon" "/usr/local/bin/installmon" "/usr/bin/installmon"; do
-        if [[ -f "${bin_path}" ]]; then
-            if [[ -w "$(dirname "${bin_path}")" ]] || [[ $EUID -eq 0 ]]; then
-                rm -f "${bin_path}"
-                log_success "Removed ${bin_path}"
-            else
-                log_warn "Permission required to remove ${bin_path}. Run: sudo rm -f ${bin_path}"
-            fi
-        fi
-    done
-
-    # Remove heartbeat and temporary logs
-    local user_data="${XDG_DATA_HOME:-${HOME}/.local/share}/installmon"
-    rm -f "${user_data}/daemon.json" "${user_data}/daemon.log" 2>/dev/null || true
-
-    # Database retention vs purge prompt
-    echo ""
-    local delete_db
-    delete_db="$(prompt_user "Also delete database and tracking history? (y/n)" "n")"
-    if [[ "${delete_db}" =~ ^[Yy] ]]; then
-        rm -rf "${user_data}"
-        rm -rf "${HOME}/.config/installmon"
-        if [[ $EUID -eq 0 ]]; then
-            rm -rf "/var/lib/installmon" "/etc/installmon"
-        fi
-        log_success "Database history purged."
-    else
-        log_info "Database preserved at: ${user_data}/installmon.db"
-    fi
-
-    echo ""
-    log_success "InstallMon uninstallation complete."
-}
-
-# ==============================================================================
-# Main Interactive Flow
-# ==============================================================================
-main() {
-    print_banner
-    detect_system
-    check_installation_status
-
-    # Direct CLI shortcuts if passed
-    if [[ "${1:-}" == "uninstall" ]] || [[ "${1:-}" == "--uninstall" ]] || [[ "${1:-}" == "-u" ]]; then
-        uninstall_installmon
-        exit 0
-    fi
-
-    if [[ "${1:-}" == "install" ]] || [[ "${1:-}" == "--install" ]] || [[ "${1:-}" == "-i" ]]; then
-        install_installmon
-        exit 0
-    fi
-
-    # Interactive Menu
-    if [[ -n "${EXISTING_BIN}" ]]; then
-        echo -e "${C_BOLD}Select an action:${C_RESET}"
-        echo "  1) Reinstall / Update InstallMon (Recommended)"
-        echo "  2) Uninstall InstallMon & Clean Services"
-        echo "  3) Exit"
-    else
-        echo -e "${C_BOLD}Select an action:${C_RESET}"
-        echo "  1) Install InstallMon (Recommended)"
-        echo "  2) Uninstall / Clean Residual Data"
-        echo "  3) Exit"
-    fi
-    echo ""
-
-    local action_choice
-    action_choice="$(prompt_user "Enter choice [1-3]" "1")"
-
-    case "${action_choice}" in
-        1)
-            install_installmon
-            ;;
-        2)
-            uninstall_installmon
-            ;;
-        3)
-            echo "Exiting."
-            exit 0
-            ;;
-        *)
-            log_warn "Invalid selection. Proceeding with installation..."
-            install_installmon
-            ;;
-    esac
-}
-
-main "$@"
+# Stage on the destination filesystem and rename, so a running executable can be updated.
+as_root mkdir -p -- "$bin_dir"
+staging_dir="$(as_root mktemp -d "$bin_dir/.installmon.XXXXXX")"
+as_root install -m 0755 -- "$binary" "$staging_dir/installmon"
+as_root mv -f -- "$staging_dir/installmon" "$destination"
+as_root rmdir -- "$staging_dir"
+staging_dir=""
+info "Installed $installed_version at $destination"
+if "$with_service"; then
+    if "$running"; then service_action=restart; else service_action=setup; fi
+    scoped "$destination" service "$service_action" || die "Binary installed at $destination, but service $service_action failed"
+    info 'Background monitoring configured for the selected scope'
+fi
+resolved="$(command -v installmon || true)"
+if [[ -z "$resolved" || ! "$resolved" -ef "$destination" ]]; then
+    info "Your PATH does not select this copy. Run $destination directly or add $bin_dir to PATH."
+fi
+info "Run: $destination tui"
+if "$launch"; then cleanup; trap - EXIT; exec "$destination" tui <&3 >&3 2>&3; fi

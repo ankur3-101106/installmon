@@ -56,11 +56,14 @@ a model, a capability probe, a planned feature, or a test result.
 - `.editorconfig`: common whitespace settings.
 - `scripts/check.sh`: the common local verification entry point.
 - `scripts/check-docs.py`: local Markdown target/anchor checks.
-- `scripts/build-release.sh`: Cargo-based packaging for a supplied target.
+- `scripts/build-release.sh`: build or package a supplied target/version/binary.
+- `scripts/tests/`: isolated installer, update, bootstrap, and packaging fixtures.
 - `.github/workflows/ci.yml`: formatting, lint, tests, minimum Rust, docs, build/smoke.
 - `.github/workflows/release.yml`: four-target builds and release publication.
 
-The root installer is the public entry point. `scripts/install.sh` is retained as
-an identical compatibility copy; both must be changed together and `cmp` must pass.
+The root installer is the only installation implementation. `scripts/install.sh`
+is a compatibility entry point that delegates locally or downloads the root script
+when used alone. Do not duplicate installer logic in it. CI checks argument
+forwarding, matching help, and installation behavior with isolated fixtures.
 Do not move Cargo crate directories simply to make the tree look different; the
 five existing boundaries already separate the main responsibilities.

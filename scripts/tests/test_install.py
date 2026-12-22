@@ -1,0 +1,280 @@
+"""Offline installer tests. Every write and process stays inside a temporary fixture."""
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+BINARY = '''#!/usr/bin/env python3
+import json,os,sys
+args=sys.argv[1:]
+if args == ['--version']:
+    print('installmon fixture');sys.exit(0)
+if args[:1] == ['--system']: args=args[1:]
+if args == ['service','--help']:
+    sys.exit(2 if os.environ.get('FIXTURE_OLD_BINARY') else 0)
+if args == ['service','status','--json']:
+    print(json.dumps({'state':'Running' if os.environ.get('FIXTURE_RUNNING') else 'Stopped'}));sys.exit(0)
+with open(os.environ['FIXTURE_ACTIONS'],'a') as log: log.write(json.dumps(sys.argv[1:])+'\\n')
+if os.environ.get('FIXTURE_SERVICE_FAIL'):sys.exit(1)
+'''
+
+
+def executable(path, text):
+    path.write_text(text)
+    path.chmod(0o755)
+    return path
+
+
+class InstallerTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix='installmon-installer-test-')
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        for name in ['home', 'tools', 'work', 'assets', 'destination', 'custom build']:
+            (self.root / name).mkdir()
+        self.binary = executable(self.root / 'custom build' / 'fixture-binary', BINARY)
+        self.destination = self.root / 'destination' / 'installmon'
+        self.scope = '--system' if os.geteuid() == 0 else '--user'
+        self.env = dict(os.environ, HOME=str(self.root/'home'), XDG_DATA_HOME=str(self.root/'home/data'),
+                        TMPDIR=str(self.root/'work'), CI='true', NO_COLOR='1',
+                        PATH=str(self.root/'tools')+os.pathsep+os.environ['PATH'],
+                        FIXTURE_ROOT=str(self.root), FIXTURE_ACTIONS=str(self.root/'actions'))
+        executable(self.root/'tools/uname', '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo x86_64;; esac\n')
+        executable(self.root/'tools/ldd', '#!/bin/sh\necho "GNU libc"\n')
+        executable(self.root/'tools/sudo', '''#!/usr/bin/env python3
+import os,subprocess,sys
+if sys.argv[1:] == ['-v']:sys.exit(0)
+a=sys.argv[1:]
+if a[:1]==['--']:a=a[1:]
+sys.exit(subprocess.call(a))
+''')
+        executable(self.root/'tools/cargo', '''#!/usr/bin/env python3
+import json,os,sys
+from pathlib import Path
+root=Path(os.environ['FIXTURE_ROOT'])
+(root/'cargo-called').write_text(' '.join(sys.argv[1:]))
+if os.environ.get('FIXTURE_BUILD_FAIL'):
+    print(json.dumps({'reason':'compiler-message','message':{'rendered':'fixture build failure'}}));sys.exit(1)
+print(json.dumps({'reason':'compiler-artifact','target':{'name':'installmon'},'executable':str(root/'custom build'/'fixture-binary')}))
+''')
+        executable(self.root/'tools/curl', '''#!/usr/bin/env python3
+import json,os,shutil,sys
+from pathlib import Path
+args=sys.argv[1:]; root=Path(os.environ['FIXTURE_ROOT'])
+url=next(a for a in args if a.startswith('https://'))
+out=Path(args[args.index('-o')+1])
+with (root/'requests').open('a') as log:log.write(url+'\\n')
+if url.endswith('/releases/latest'):out.write_text(json.dumps({'tag_name':'v9.0.0'}));sys.exit(0)
+if url.endswith('/main/install.sh'):shutil.copyfile(os.environ['FIXTURE_INSTALLER'],out);sys.exit(0)
+asset=root/'assets'/url.rsplit('/',1)[-1]
+if not asset.is_file():sys.exit(22)
+shutil.copyfile(asset,out)
+''')
+        self.env['FIXTURE_INSTALLER'] = str(ROOT/'install.sh')
+
+    def run_installer(self, *args, entry=None, yes=True, success=True, piped=False):
+        command=['bash',str(entry or ROOT/'install.sh')]
+        if piped: command=['bash','-s','--']
+        command += list(args)+[self.scope,'--bin-dir',str(self.destination.parent)]
+        if yes:command.append('--yes')
+        result=subprocess.run(command,cwd=self.root,env=self.env,input=(entry or ROOT/'install.sh').read_text() if piped else '',text=True,capture_output=True,timeout=15)
+        self.assertEqual(result.returncode == 0, success, result.stdout+result.stderr)
+        return result
+
+    def asset(self, name, content=BINARY):
+        path=self.root/'assets'/name
+        if name.endswith('.tar.gz'):
+            with tarfile.open(path,'w:gz') as archive:
+                info=tarfile.TarInfo('installmon');info.mode=0o755
+                data=content.encode();info.size=len(data);archive.addfile(info,io.BytesIO(data))
+                other=tarfile.TarInfo('../../outside-file');other.size=4
+                archive.addfile(other,io.BytesIO(b'nope'))
+        else:path.write_text(content)
+        manifest=self.root/'assets/SHA256SUMS'
+        with manifest.open('a') as output:output.write(hashlib.sha256(path.read_bytes()).hexdigest()+'  '+name+'\n')
+        return path
+
+    def actions(self):
+        file=self.root/'actions'
+        return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
+
+    def test_local_binary_install_wrapper_and_cleanup(self):
+        self.run_installer('--binary',str(self.binary),entry=ROOT/'scripts/install.sh')
+        self.assertEqual(self.destination.read_bytes(),self.binary.read_bytes())
+        self.assertEqual(self.destination.stat().st_mode & 0o777,0o755)
+        self.assertFalse((self.root/'requests').exists())
+        self.assertEqual(list((self.root/'work').iterdir()),[])
+
+    def test_checkout_defaults_to_locked_source_build(self):
+        self.run_installer()
+        self.assertIn('--locked',(self.root/'cargo-called').read_text())
+        self.assertIn('--message-format=json-render-diagnostics',(self.root/'cargo-called').read_text())
+        self.assertFalse((self.root/'requests').exists())
+
+    def test_binary_update_replaces_a_running_executable_atomically(self):
+        shutil.copyfile(shutil.which('sleep'),self.destination);self.destination.chmod(0o755)
+        process=subprocess.Popen([str(self.destination),'30'])
+        self.addCleanup(lambda: process.poll() is None and process.terminate())
+        try:
+            self.run_installer('update','--binary',str(self.binary))
+            self.assertIsNone(process.poll())
+            self.assertEqual(self.destination.read_bytes(),self.binary.read_bytes())
+        finally:process.terminate();process.wait(timeout=5)
+
+    def test_release_checksum_and_tar_fallback(self):
+        self.asset('installmon-v9.0.0-x86_64-unknown-linux-gnu.tar.gz','#!/bin/sh\nexit 1\n')
+        self.asset('installmon-v9.0.0-x86_64-unknown-linux-musl.tar.gz')
+        self.run_installer('--release')
+        self.assertEqual(self.destination.read_text(),BINARY)
+        self.assertFalse((self.root/'outside-file').exists())
+        self.assertFalse((self.root/'cargo-called').exists())
+
+    def test_legacy_standalone_asset_and_pinned_version(self):
+        self.asset('installmon-linux-x86_64')
+        self.run_installer('--version','v9.0.0')
+        self.assertNotIn('/releases/latest',(self.root/'requests').read_text())
+
+    def test_missing_manifest_keeps_existing_binary(self):
+        self.destination.write_text('old binary')
+        self.run_installer('--release',success=False)
+        self.assertEqual(self.destination.read_text(),'old binary')
+
+    def test_checksum_mismatch_keeps_existing_binary(self):
+        asset=self.asset('installmon-linux-x86_64');asset.write_text('changed')
+        self.destination.write_text('old binary')
+        result=self.run_installer('--release',success=False)
+        self.assertIn('Checksum mismatch',result.stderr)
+        self.assertEqual(self.destination.read_text(),'old binary')
+
+    def test_manifest_requires_exact_asset_names(self):
+        self.asset('installmon-linux-x86_64.backup')
+        self.run_installer('--release',success=False)
+        self.assertFalse(self.destination.exists())
+
+    def test_build_failure_and_service_preflight_keep_existing_binary(self):
+        self.destination.write_text('old binary')
+        self.env['FIXTURE_BUILD_FAIL']='1'
+        self.run_installer('--source',success=False)
+        self.assertEqual(self.destination.read_text(),'old binary')
+        self.env.pop('FIXTURE_BUILD_FAIL');self.env['FIXTURE_OLD_BINARY']='1'
+        self.run_installer('--binary',str(self.binary),'--service',success=False)
+        self.assertEqual(self.destination.read_text(),'old binary')
+
+    def test_service_is_opt_in_and_running_service_is_restarted(self):
+        self.run_installer('--binary',str(self.binary))
+        self.assertEqual(self.actions(),[])
+        self.env['FIXTURE_RUNNING']='1'
+        self.run_installer('--binary',str(self.binary),'--service')
+        self.assertEqual(self.actions(),[['--system','service','restart']] if self.scope=='--system' else [['service','restart']])
+
+    def test_service_failure_is_reported_after_binary_install(self):
+        self.env['FIXTURE_SERVICE_FAIL']='1'
+        result=self.run_installer('--binary',str(self.binary),'--service',success=False)
+        self.assertIn('Binary installed at',result.stderr)
+        self.assertTrue(self.destination.is_file())
+
+    @unittest.skipIf(os.geteuid()==0,'Uninstall fixtures must not touch root system service paths')
+    def test_uninstall_only_selected_copy_and_preserve_history(self):
+        self.run_installer('--binary',str(self.binary))
+        other=self.root/'home/.local/bin/installmon';other.parent.mkdir(parents=True);other.write_text('other copy')
+        data=self.root/'home/data/installmon';data.mkdir(parents=True);(data/'installmon.db').write_text('history')
+        self.run_installer('uninstall')
+        self.assertFalse(self.destination.exists())
+        self.assertEqual(other.read_text(),'other copy')
+        self.assertEqual((data/'installmon.db').read_text(),'history')
+        self.assertFalse((self.root/'requests').exists())
+
+    def test_headless_requires_yes_and_conflicting_options_fail(self):
+        self.run_installer('--binary',str(self.binary),yes=False,success=False)
+        self.run_installer('--source','--release',success=False)
+        self.run_installer('install','uninstall',success=False)
+        self.assertFalse(self.destination.exists())
+
+    def test_piped_installer_and_standalone_bootstrap_forward_arguments(self):
+        self.run_installer('--binary',str(self.binary),piped=True)
+        wrapper=self.root/'downloaded-wrapper.sh';shutil.copyfile(ROOT/'scripts/install.sh',wrapper)
+        self.run_installer('--binary',str(self.binary),entry=wrapper,piped=True)
+        self.assertEqual(self.destination.read_text(),BINARY)
+        self.assertEqual(list((self.root/'work').iterdir()),[])
+
+    def test_musl_host_does_not_try_gnu_assets(self):
+        executable(self.root/'tools/ldd', '#!/bin/sh\necho "musl libc"\nexit 1\n')
+        self.asset('installmon-v9.0.0-x86_64-unknown-linux-gnu.tar.gz')
+        self.asset('installmon-v9.0.0-x86_64-unknown-linux-musl.tar.gz')
+        self.run_installer('--release')
+        self.assertNotIn('unknown-linux-gnu.tar.gz',(self.root/'requests').read_text())
+
+    def test_duplicate_checksum_entries_are_rejected(self):
+        self.asset('installmon-linux-x86_64')
+        manifest=self.root/'assets/SHA256SUMS';manifest.write_text(manifest.read_text()*2)
+        self.run_installer('--release',success=False)
+        self.assertFalse(self.destination.exists())
+
+    def test_system_install_passes_system_scope_to_service(self):
+        self.scope='--system'
+        self.run_installer('--binary',str(self.binary),'--service')
+        self.assertEqual(self.actions(),[['--system','service','setup']])
+
+    def test_headless_launch_and_invalid_version_are_rejected(self):
+        self.run_installer('--binary',str(self.binary),'--launch',success=False)
+        self.run_installer('--version','../../invalid',success=False)
+        self.assertFalse(self.destination.exists())
+
+    @unittest.skipIf(os.geteuid()==0,'Interactive fixture uses unprivileged user scope')
+    def test_piped_interactive_prompts_and_launch_use_the_terminal(self):
+        import errno, fcntl, pty, select, struct, termios, time
+        pid, master=pty.fork()
+        if pid==0:
+            environment=dict(self.env,CI='',NON_INTERACTIVE='false',FIXTURE_BINARY=str(self.binary),FIXTURE_DEST=str(self.destination.parent))
+            os.chdir(self.root)
+            os.execvpe('bash',['bash','-c','cat "$FIXTURE_INSTALLER" | bash -s -- --binary "$FIXTURE_BINARY" --user --bin-dir "$FIXTURE_DEST" --launch'],environment)
+        fcntl.ioctl(master,termios.TIOCSWINSZ,struct.pack('HHHH',24,100,0,0))
+        output=bytearray();sent_service=False;sent_confirm=False;exited=False
+        try:
+            end=time.monotonic()+10
+            while time.monotonic()<end:
+                if select.select([master],[],[],.05)[0]:
+                    try:
+                        chunk=os.read(master,65536)
+                    except OSError as error:
+                        if error.errno!=errno.EIO:raise
+                        chunk=b''
+                    if not chunk:break
+                    output.extend(chunk)
+                if b'Enable background monitoring?' in output and not sent_service:
+                    os.write(master,b'n\n');sent_service=True
+                if b'Proceed?' in output and not sent_confirm:
+                    os.write(master,b'y\n');sent_confirm=True
+            result,status=os.waitpid(pid,os.WNOHANG)
+            self.assertEqual(result,pid,'Interactive installer timed out: '+output.decode(errors='replace'))
+            exited=True
+            self.assertEqual(os.waitstatus_to_exitcode(status),0,output.decode(errors='replace'))
+            self.assertTrue(sent_service and sent_confirm)
+            self.assertEqual(self.actions(),[['tui']])
+            self.assertEqual(list((self.root/'work').iterdir()),[])
+        finally:
+            if not exited:
+                os.killpg(pid,15);os.waitpid(pid,0)
+            os.close(master)
+
+    def test_packaging_uses_existing_binary_without_modifying_it(self):
+        self.env['INSTALLMON_DIST_DIR']=str(self.root/'dist')
+        before=hashlib.sha256(self.binary.read_bytes()).hexdigest()
+        result=subprocess.run(['bash',str(ROOT/'scripts/build-release.sh'),'x86_64-unknown-linux-gnu','v9.0.0',str(self.binary)],env=self.env,capture_output=True,text=True,timeout=15)
+        self.assertEqual(result.returncode,0,result.stderr)
+        archive=self.root/'dist/installmon-v9.0.0-x86_64-unknown-linux-gnu.tar.gz'
+        with tarfile.open(archive) as file:
+            self.assertIn('install.sh',file.getnames());self.assertIn('docs/README.md',file.getnames())
+            self.assertEqual(file.extractfile('installmon').read().decode(),BINARY)
+        self.assertEqual(hashlib.sha256(self.binary.read_bytes()).hexdigest(),before)
+        self.assertFalse((self.root/'cargo-called').exists())
+
+
+if __name__=='__main__':unittest.main()
