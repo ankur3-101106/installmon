@@ -104,6 +104,14 @@ pub enum InventoryDialog {
     Forget(SoftwareRecord),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeKind {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
 pub struct App {
     pub db: Database,
     pub is_system: bool,
@@ -134,9 +142,11 @@ pub struct App {
     pub selected_software: usize,
     pub selected_session: usize,
     pub selected_event: usize,
+    pub selected_service: usize,
 
     // Notification toast
     pub status_message: Option<(String, Instant)>,
+    pub status_kind: NoticeKind,
 }
 
 impl App {
@@ -178,6 +188,8 @@ impl App {
             selected_software: 0,
             selected_session: 0,
             selected_event: 0,
+            selected_service: 0,
+            status_kind: NoticeKind::Info,
             status_message: Some((
                 "Ready. Choose a view with Tab or 1–6. Press ? for help.".to_string(),
                 Instant::now(),
@@ -255,6 +267,7 @@ impl App {
     }
 
     pub fn set_status(&mut self, msg: impl Into<String>) {
+        self.status_kind = NoticeKind::Info;
         self.status_message = Some((msg.into(), Instant::now()));
     }
 
@@ -263,5 +276,17 @@ impl App {
             || self.inventory_dialog.is_some()
             || self.service_dialog.is_some()
             || self.search_backup.is_some()
+    }
+    pub fn set_success(&mut self, msg: impl Into<String>) {
+        self.set_status(msg);
+        self.status_kind = NoticeKind::Success;
+    }
+    pub fn set_error(&mut self, msg: impl Into<String>) {
+        self.set_status(msg);
+        self.status_kind = NoticeKind::Error;
+    }
+    pub fn set_warning(&mut self, msg: impl Into<String>) {
+        self.set_status(msg);
+        self.status_kind = NoticeKind::Warning;
     }
 }

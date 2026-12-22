@@ -1,4 +1,5 @@
-use crate::{app::App, ui::text_panel};
+use super::theme;
+use crate::{app::App, ui::text_panel_color};
 use ratatui::{layout::Rect, Frame};
 
 pub fn render(frame: &mut Frame, app: &App, area: Rect) {
@@ -11,11 +12,12 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
         }
     }
     text.push_str("\nNEXT STEPS\nFor missing files: open Software (2), press f for missing entries, then m.\nPress r to recheck. Session checks cover the most recent 100 sessions.");
-    app.detail_scroll_limit.set(text_panel(
+    app.detail_scroll_limit.set(text_panel_color(
         frame,
         "Health · PgUp/PgDn scroll",
         &text,
         area,
         app.detail_scroll,
+        theme::HEALTH,
     ));
 }

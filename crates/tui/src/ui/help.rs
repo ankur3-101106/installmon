@@ -1,19 +1,41 @@
 use crate::{
     app::App,
-    ui::{popup, text_panel},
+    ui::{popup, shortcuts, theme},
 };
-use ratatui::Frame;
+use ratatui::{
+    style::Style,
+    text::{Line, Span},
+    widgets::Paragraph,
+    Frame,
+};
 
 pub fn render(frame: &mut Frame, app: &App) {
-    let mut text = "NAVIGATION\nTab / Shift+Tab  Next / previous view\n1–6              Open a view\nr                Refresh data\nq / Ctrl+C       Quit (q closes menus first)\n\nTHIS VIEW\n".to_string();
-    // Ignore the help modal itself when selecting the contextual instructions.
-    text.push_str(match app.current_tab {
-        crate::app::CurrentTab::Software => "/ search by name/path   f all/missing\ns scan   m manage selected entry\nj/k select   Enter details   Esc list\nPgUp/PgDn page list or scroll details",
-        crate::app::CurrentTab::Sessions | crate::app::CurrentTab::Events => "j/k select   Enter details   Esc list\nPgUp/PgDn page list or scroll details",
-        crate::app::CurrentTab::Service => "Enter / m open service actions\nj/k select an action   Enter continue\ny confirm   Esc cancel",
-        _ => "j/k scroll   PgUp/PgDn page\nHome return to top",
-    });
-    text.push_str("\n\nEsc / Enter / ?  Close help");
-    let area = popup(frame, 68, 19);
-    text_panel(frame, "Keyboard help", &text, area, 0);
+    let mut lines = vec![Line::styled("NAVIGATION", theme::heading(theme::ACCENT))];
+    for (key, label) in shortcuts::GLOBAL {
+        lines.push(binding(key, label));
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::styled(
+        "THIS VIEW",
+        theme::heading(theme::category(app.current_tab)),
+    ));
+    for (key, label) in shortcuts::contextual(app) {
+        lines.push(binding(key, label));
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::styled(
+        "Esc / Enter / ?  Close help",
+        Style::default().fg(theme::MUTED),
+    ));
+    let area = popup(frame, 70, 22);
+    frame.render_widget(
+        Paragraph::new(lines).block(theme::block("Keyboard help", theme::HEALTH)),
+        area,
+    );
+}
+fn binding(key: &str, label: &str) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(format!("{key:<17}"), theme::heading(theme::KEY)),
+        Span::raw(label.to_string()),
+    ])
 }

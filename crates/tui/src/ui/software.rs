@@ -1,53 +1,29 @@
+use super::theme;
 use crate::{
     app::{App, InventoryDialog},
-    ui::{master_detail, panel, popup, text_panel, SELECTED},
+    ui::{master_detail, popup, text_panel_color},
 };
-use installmon_database::BinaryStatus;
 use ratatui::{
-    layout::{Constraint, Direction, Layout, Rect},
-    style::{Color, Style},
+    layout::{Constraint, Rect},
+    style::Style,
     text::Line,
     widgets::{Cell, Row, Table, TableState},
     Frame,
 };
 
 pub fn render(frame: &mut Frame, app: &App, area: Rect) {
-    let rows = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(1), Constraint::Min(1)])
-        .split(area);
     let software = app.visible_software();
-    let search = if app.search_backup.is_some() {
-        "Search (typing)"
-    } else {
-        "Search"
-    };
-    frame.render_widget(
-        ratatui::widgets::Paragraph::new(format!(
-            "{}: {}  |  Filter: {}  |  {} of {} entries",
-            search,
-            if app.software_query.is_empty() {
-                "all"
-            } else {
-                &app.software_query
-            },
-            if app.missing_only { "missing" } else { "all" },
-            software.len(),
-            app.software_list.len()
-        )),
-        rows[0],
-    );
-    let (list, detail) = master_detail(rows[1], app.details_open);
+    let (list, detail) = master_detail(area, app.details_open);
     if let Some(area) = list {
         if software.is_empty() {
-            text_panel(frame, "Software", "No matching entries.\n\nPress f to switch all/missing.\nPress / to change the search.\nPress s to scan for executables.", area, 0);
+            text_panel_color(frame, "Software", "No matching entries.\n\nPress f to switch all/missing.\nPress / to change the search.\nPress s to scan for executables.", area, 0, theme::SOFTWARE);
         } else {
             let rows = software.iter().map(|sw| {
                 let status = sw.binary_status();
                 Row::new(vec![
                     Cell::from(sw.name.clone()),
                     Cell::from(sw.scope.to_string()),
-                    Cell::from(status.to_string()).style(Style::default().fg(status_color(status))),
+                    Cell::from(status.to_string()).style(theme::binary(status)),
                     Cell::from(
                         sw.primary_binary_path
                             .as_ref()
@@ -67,15 +43,19 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
             )
             .header(
                 Row::new(["Name", "Scope", "Status", "Recorded path"])
-                    .style(Style::default().fg(super::ACCENT)),
+                    .style(Style::default().fg(theme::SOFTWARE)),
             )
-            .row_highlight_style(SELECTED)
+            .row_highlight_style(theme::selection(theme::SOFTWARE))
             .highlight_symbol("> ")
-            .block(panel(format!(
-                "Software · {} / {}",
-                app.selected_software + 1,
-                software.len()
-            )));
+            .block(theme::block(
+                format!(
+                    "Software · {} / {} · {}",
+                    app.selected_software + 1,
+                    software.len(),
+                    if app.missing_only { "missing" } else { "all" }
+                ),
+                theme::SOFTWARE,
+            ));
             frame.render_stateful_widget(
                 table,
                 area,
@@ -107,30 +87,24 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
             let text = format!("{}\nStatus: {}  |  Scope: {}\n\nRECORDED PATH\n{}\n\nHISTORY\n{}\n\nDISCOVERY\nFirst seen: {}\nLast seen: {}\nID: {}\n\nMETADATA\n{}", sw.name, sw.binary_status(), sw.scope,
                 sw.primary_binary_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "Unknown".into()), history,
                 sw.discovered_at, sw.last_seen_at, sw.id, serde_json::to_string_pretty(&sw.metadata).unwrap_or_default());
-            app.detail_scroll_limit.set(text_panel(
+            app.detail_scroll_limit.set(text_panel_color(
                 frame,
                 "Software details · PgUp/PgDn scroll",
                 &text,
                 area,
                 app.detail_scroll,
+                theme::SOFTWARE,
             ));
         } else {
-            text_panel(
+            text_panel_color(
                 frame,
                 "Software details",
                 "No entry selected. Press Esc to return to the list.",
                 area,
                 0,
+                theme::SOFTWARE,
             );
         }
-    }
-}
-
-fn status_color(status: BinaryStatus) -> Color {
-    match status {
-        BinaryStatus::Present => Color::Green,
-        BinaryStatus::Missing => Color::Yellow,
-        BinaryStatus::Inaccessible | BinaryStatus::Unknown => Color::Gray,
     }
 }
 
@@ -173,5 +147,12 @@ pub fn render_dialog(frame: &mut Frame, dialog: &InventoryDialog) {
         sw.binary_status(),
         options
     );
-    text_panel(frame, "Manage inventory entry", &text, area, 0);
+    text_panel_color(
+        frame,
+        "Manage inventory entry",
+        &text,
+        area,
+        0,
+        theme::SOFTWARE,
+    );
 }

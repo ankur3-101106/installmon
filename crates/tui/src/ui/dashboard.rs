@@ -1,4 +1,5 @@
-use crate::{app::App, ui::text_panel};
+use super::theme;
+use crate::{app::App, ui::text_panel_color};
 use installmon_database::BinaryStatus;
 use installmon_platform::ServiceState;
 use ratatui::{
@@ -24,26 +25,29 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
         .iter()
         .filter(|sw| sw.binary_status() == BinaryStatus::Missing)
         .count();
-    text_panel(
+    text_panel_color(
         frame,
         "Inventory",
-        &format!("{} tracked   {} missing", app.software_list.len(), missing),
+        &format!("{} tracked\n{} missing", app.software_list.len(), missing),
         cards[0],
         0,
+        theme::OVERVIEW,
     );
-    text_panel(
+    text_panel_color(
         frame,
         "Sessions",
         &format!("{} recorded", app.total_sessions),
         cards[1],
         0,
+        theme::OVERVIEW,
     );
-    text_panel(
+    text_panel_color(
         frame,
         "Events",
         &format!("{} recorded", app.total_events),
         cards[2],
         0,
+        theme::OVERVIEW,
     );
     let next = if missing > 0 {
         "Open Software (2), press f for missing entries, then m to manage one."
@@ -62,14 +66,14 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
     } else {
         "monitoring is not running".into()
     };
-    let text = format!("NEXT STEP\n{}\n\nMONITORING\n{}  |  Reported collectors: {}\nControls: Service (6). Findings: Health (5).\n\nHOST\n{}  |  {}  |  {}", next,
-        if running { "Running" } else { "Inactive" }, collectors, app.capabilities.distribution_name,
-        app.capabilities.architecture, app.capabilities.environment);
-    app.detail_scroll_limit.set(text_panel(
+    let text = format!("NEXT STEP\n{}\n\nMONITORING\n{}  |  Reported collectors: {}\nControls: Service (6). Findings: Health (5).", next,
+        if running { "Running" } else { "Inactive" }, collectors);
+    app.detail_scroll_limit.set(text_panel_color(
         frame,
         "Overview",
         &text,
         rows[1],
         app.detail_scroll,
+        theme::OVERVIEW,
     ));
 }

@@ -1,11 +1,22 @@
+use super::theme;
 use crate::{
     app::{App, ServiceCommand, ServiceDialog},
-    ui::{popup, text_panel},
+    ui::{popup, text_panel_color},
 };
 use installmon_platform::ServiceState;
-use ratatui::{layout::Rect, Frame};
+use ratatui::{
+    layout::{Constraint, Direction, Layout, Rect},
+    style::Style,
+    text::{Line, Span},
+    widgets::{Paragraph, Row, Table, TableState},
+    Frame,
+};
 
 pub fn render(frame: &mut Frame, app: &App, area: Rect) {
+    if !app.details_open {
+        render_actions(frame, app, area);
+        return;
+    }
     let status = &app.service_status;
     let state = match status.state {
         ServiceState::Running => "Running",
@@ -23,13 +34,87 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
     } else {
         "\n\nNo daemon heartbeat available. Host capability probes alone do not mean monitoring is running.".into()
     };
-    app.detail_scroll_limit.set(text_panel(
+    app.detail_scroll_limit.set(text_panel_color(
         frame,
         "Service · Enter actions · PgUp/PgDn scroll",
         &(text + &heartbeat),
         area,
         app.detail_scroll,
+        theme::SERVICE,
     ));
+}
+
+fn render_actions(frame: &mut Frame, app: &App, area: Rect) {
+    let running = app.service_status.state == ServiceState::Running;
+    let enabled = app.service_status.is_enabled;
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Min(3),
+            Constraint::Length(1),
+        ])
+        .split(area);
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(
+                if running {
+                    "● Running"
+                } else {
+                    "○ Inactive"
+                },
+                theme::state(if running { "running" } else { "inactive" }),
+            ),
+            Span::raw(format!(
+                " · Auto-start: {}",
+                if enabled { "on" } else { "off" }
+            )),
+        ]))
+        .block(theme::block(
+            "Monitoring · v runtime details",
+            theme::SERVICE,
+        )),
+        rows[0],
+    );
+    let actions = ServiceCommand::ALL
+        .iter()
+        .enumerate()
+        .map(|(index, command)| {
+            Row::new(vec![
+                format!("{}", index + 1),
+                command.label(running, enabled).to_string(),
+            ])
+            .style(if *command == ServiceCommand::Uninstall {
+                Style::default().fg(ratatui::style::Color::Red)
+            } else {
+                Style::default()
+            })
+        });
+    let table = Table::new(actions, [Constraint::Length(2), Constraint::Min(10)])
+        .block(theme::block(
+            "Service actions · Enter review",
+            theme::SERVICE,
+        ))
+        .row_highlight_style(theme::selection(theme::SERVICE))
+        .highlight_symbol("> ");
+    frame.render_stateful_widget(
+        table,
+        rows[1],
+        &mut TableState::default().with_selected(Some(app.selected_service)),
+    );
+    let description = match ServiceCommand::ALL[app.selected_service] {
+        ServiceCommand::Setup => "Create the service setup and start monitoring.",
+        ServiceCommand::Toggle if running => "Stop the reported monitoring service.",
+        ServiceCommand::Toggle => "Start monitoring using the current scope.",
+        ServiceCommand::Restart => "Stop and start the monitoring service.",
+        ServiceCommand::Autostart => "Change automatic startup through systemd.",
+        ServiceCommand::Standalone => "Launch a detached daemon without a systemd unit.",
+        ServiceCommand::Uninstall => "Remove service setup; keep the inventory database.",
+    };
+    frame.render_widget(
+        Paragraph::new(description).style(Style::default().fg(theme::MUTED)),
+        rows[2],
+    );
 }
 
 pub fn render_dialog(frame: &mut Frame, app: &App, dialog: &ServiceDialog) {
@@ -62,5 +147,5 @@ pub fn render_dialog(frame: &mut Frame, app: &App, dialog: &ServiceDialog) {
             }
         ),
     };
-    text_panel(frame, "Service actions", &text, area, 0);
+    text_panel_color(frame, "Service actions", &text, area, 0, theme::SERVICE);
 }

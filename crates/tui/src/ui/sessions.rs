@@ -1,11 +1,12 @@
+use super::theme;
 use crate::{
     app::App,
-    ui::{master_detail, panel, text_panel, ACCENT, SELECTED},
+    ui::{master_detail, text_panel_color},
 };
 use ratatui::{
     layout::{Constraint, Rect},
     style::Style,
-    widgets::{Row, Table, TableState},
+    widgets::{Cell, Row, Table, TableState},
     Frame,
 };
 
@@ -13,17 +14,19 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
     let (list, details) = master_detail(area, app.details_open);
     if let Some(area) = list {
         if app.sessions_list.is_empty() {
-            text_panel(frame, "Sessions", "No installation sessions recorded.\n\nA directory scan discovers executables; it does not create installation history.\nOpen Service (6) to configure monitoring.", area, 0);
+            text_panel_color(frame, "Sessions", "No installation sessions recorded.\n\nA directory scan discovers executables; it does not create installation history.\nOpen Service (6) to configure monitoring.", area, 0, theme::SESSIONS);
         } else {
             let rows = app.sessions_list.iter().map(|session| {
                 Row::new(vec![
-                    session.started_at.format("%m-%d %H:%M").to_string(),
-                    session.status.clone(),
-                    session.scope.to_string(),
-                    session
-                        .initiating_command
-                        .clone()
-                        .unwrap_or_else(|| "Unknown command".into()),
+                    Cell::from(session.started_at.format("%m-%d %H:%M").to_string()),
+                    Cell::from(session.status.clone()).style(theme::state(&session.status)),
+                    Cell::from(session.scope.to_string()),
+                    Cell::from(
+                        session
+                            .initiating_command
+                            .clone()
+                            .unwrap_or_else(|| "Unknown command".into()),
+                    ),
                 ])
             });
             let table = Table::new(
@@ -37,16 +40,19 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
             )
             .header(
                 Row::new(["Started", "Status", "Scope", "Command"])
-                    .style(Style::default().fg(ACCENT)),
+                    .style(Style::default().fg(theme::SESSIONS)),
             )
-            .row_highlight_style(SELECTED)
+            .row_highlight_style(theme::selection(theme::SESSIONS))
             .highlight_symbol("> ")
-            .block(panel(format!(
-                "Sessions · {} / {} loaded · {} total",
-                app.selected_session + 1,
-                app.sessions_list.len(),
-                app.total_sessions
-            )));
+            .block(theme::block(
+                format!(
+                    "Sessions · {} / {} loaded · {} total",
+                    app.selected_session + 1,
+                    app.sessions_list.len(),
+                    app.total_sessions
+                ),
+                theme::SESSIONS,
+            ));
             frame.render_stateful_widget(
                 table,
                 area,
@@ -79,20 +85,22 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
                 session.initiating_command.as_deref().unwrap_or("Unknown"), session.classification, session.confidence,
                 session.installer_identity.as_deref().unwrap_or("Unknown"), session.root_pid.map(|pid| pid.to_string()).unwrap_or_else(|| "Unknown".into()), session.id,
                 artifacts, evidence, serde_json::to_string_pretty(&session.metadata).unwrap_or_default());
-            app.detail_scroll_limit.set(text_panel(
+            app.detail_scroll_limit.set(text_panel_color(
                 frame,
                 "Session details · PgUp/PgDn scroll",
                 &text,
                 area,
                 app.detail_scroll,
+                theme::SESSIONS,
             ));
         } else {
-            text_panel(
+            text_panel_color(
                 frame,
                 "Session details",
                 "No session selected. Press Esc to return.",
                 area,
                 0,
+                theme::SESSIONS,
             );
         }
     }

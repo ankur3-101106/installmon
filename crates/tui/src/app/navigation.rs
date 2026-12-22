@@ -1,5 +1,5 @@
 //! Keyboard routing, selection, paging, and search input.
-use super::{App, CurrentTab, InventoryDialog, ServiceDialog};
+use super::{App, CurrentTab, InventoryDialog, ServiceCommand, ServiceDialog};
 use crossterm::event::KeyCode;
 
 impl App {
@@ -8,6 +8,7 @@ impl App {
             CurrentTab::Software => self.visible_software().len(),
             CurrentTab::Sessions => self.sessions_list.len(),
             CurrentTab::Events => self.events_list.len(),
+            CurrentTab::Service if !self.details_open => ServiceCommand::ALL.len(),
             _ => {
                 self.detail_scroll = if down {
                     self.detail_scroll
@@ -23,7 +24,8 @@ impl App {
         let selected = match self.current_tab {
             CurrentTab::Software => &mut self.selected_software,
             CurrentTab::Sessions => &mut self.selected_session,
-            _ => &mut self.selected_event,
+            CurrentTab::Events => &mut self.selected_event,
+            _ => &mut self.selected_service,
         };
         *selected = if down {
             selected.saturating_add(amount).min(len.saturating_sub(1))
@@ -82,19 +84,24 @@ impl App {
             KeyCode::Char('5') => self.current_tab = CurrentTab::Audit,
             KeyCode::Char('6') => self.current_tab = CurrentTab::Service,
             KeyCode::Char('r') => match self.refresh() {
-                Ok(()) => self.set_status("Refreshed inventory, activity, and service status."),
-                Err(e) => self.set_status(format!("Refresh failed: {}", e)),
+                Ok(()) => self.set_success("Refreshed inventory, activity, and service status."),
+                Err(e) => self.set_error(format!("Refresh failed: {}", e)),
             },
             KeyCode::Char('s') if self.current_tab == CurrentTab::Software => {
                 match self.trigger_scan() {
-                    Ok(n) => self.set_status(format!(
+                    Ok(n) => self.set_success(format!(
                         "Scan complete: {} new entries. Existing history kept.",
                         n
                     )),
-                    Err(e) => self.set_status(format!("Scan failed: {}", e)),
+                    Err(e) => self.set_error(format!("Scan failed: {}", e)),
                 }
             }
-            KeyCode::Char('/') if self.current_tab == CurrentTab::Software => {
+            KeyCode::Char('/') => {
+                if self.current_tab != CurrentTab::Software {
+                    self.missing_only = false;
+                    self.selected_software = 0;
+                }
+                self.current_tab = CurrentTab::Software;
                 self.search_backup = Some(self.software_query.clone());
             }
             KeyCode::Char('f') if self.current_tab == CurrentTab::Software => {
@@ -107,8 +114,22 @@ impl App {
                     self.inventory_dialog = Some(InventoryDialog::Choose((*sw).clone()));
                 }
             }
-            KeyCode::Enter | KeyCode::Char('m') if self.current_tab == CurrentTab::Service => {
-                self.service_dialog = Some(ServiceDialog::Choose(0));
+            KeyCode::Char('m') if self.current_tab == CurrentTab::Service => {
+                self.service_dialog = Some(ServiceDialog::Choose(self.selected_service));
+            }
+            KeyCode::Enter if self.current_tab == CurrentTab::Service => {
+                if self.details_open {
+                    self.details_open = false;
+                    self.detail_scroll = 0;
+                } else {
+                    self.service_dialog = Some(ServiceDialog::Confirm(
+                        ServiceCommand::ALL[self.selected_service],
+                    ));
+                }
+            }
+            KeyCode::Char('v') if self.current_tab == CurrentTab::Service => {
+                self.details_open = !self.details_open;
+                self.detail_scroll = 0;
             }
             KeyCode::Enter
                 if matches!(
@@ -120,33 +141,34 @@ impl App {
                 self.detail_scroll = 0;
             }
             KeyCode::Esc => {
-                self.details_open = false;
+                if self.details_open {
+                    self.details_open = false;
+                } else if self.current_tab == CurrentTab::Software {
+                    self.software_query.clear();
+                    self.missing_only = false;
+                    self.selected_software = 0;
+                    self.set_status("Search and filters cleared.");
+                }
                 self.detail_scroll = 0;
             }
             KeyCode::Down | KeyCode::Char('j') => self.navigate(true, 1),
             KeyCode::Up | KeyCode::Char('k') => self.navigate(false, 1),
-            KeyCode::PageDown
-                if self.details_open
-                    || matches!(self.current_tab, CurrentTab::Audit | CurrentTab::Service) =>
-            {
+            KeyCode::PageDown if self.details_open || self.current_tab == CurrentTab::Audit => {
                 self.detail_scroll = self
                     .detail_scroll
                     .saturating_add(8)
                     .min(self.detail_scroll_limit.get());
             }
-            KeyCode::PageUp
-                if self.details_open
-                    || matches!(self.current_tab, CurrentTab::Audit | CurrentTab::Service) =>
-            {
+            KeyCode::PageUp if self.details_open || self.current_tab == CurrentTab::Audit => {
                 self.detail_scroll = self.detail_scroll.saturating_sub(8);
             }
             KeyCode::PageDown => self.navigate(true, 10),
             KeyCode::PageUp => self.navigate(false, 10),
-            KeyCode::Home => {
+            KeyCode::Home | KeyCode::Char('g') => {
                 self.navigate(false, usize::MAX);
                 self.detail_scroll = 0;
             }
-            KeyCode::End => self.navigate(true, usize::MAX),
+            KeyCode::End | KeyCode::Char('G') => self.navigate(true, usize::MAX),
             _ => {}
         }
         if old_tab != self.current_tab {

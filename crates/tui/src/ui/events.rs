@@ -1,6 +1,7 @@
+use super::theme;
 use crate::{
     app::App,
-    ui::{master_detail, panel, text_panel, ACCENT, SELECTED},
+    ui::{master_detail, text_panel_color},
 };
 use ratatui::{
     layout::{Constraint, Rect},
@@ -13,7 +14,7 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
     let (list, detail) = master_detail(area, app.details_open);
     if let Some(area) = list {
         if app.events_list.is_empty() {
-            text_panel(frame, "Events", "No events recorded.\n\nOpen Service (6) to configure monitoring.\nA scan adds inventory entries without creating observed events.", area, 0);
+            text_panel_color(frame, "Events", "No events recorded.\n\nOpen Service (6) to configure monitoring.\nA scan adds inventory entries without creating observed events.", area, 0, theme::EVENTS);
         } else {
             let rows = app.events_list.iter().map(|event| {
                 Row::new(vec![
@@ -38,16 +39,20 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
                 ],
             )
             .header(
-                Row::new(["Time (UTC)", "Event", "PID", "Path"]).style(Style::default().fg(ACCENT)),
+                Row::new(["Time (UTC)", "Event", "PID", "Path"])
+                    .style(Style::default().fg(theme::EVENTS)),
             )
-            .row_highlight_style(SELECTED)
+            .row_highlight_style(theme::selection(theme::EVENTS))
             .highlight_symbol("> ")
-            .block(panel(format!(
-                "Events · {} / {} loaded · {} total",
-                app.selected_event + 1,
-                app.events_list.len(),
-                app.total_events
-            )));
+            .block(theme::block(
+                format!(
+                    "Events · {} / {} loaded · {} total",
+                    app.selected_event + 1,
+                    app.events_list.len(),
+                    app.total_events
+                ),
+                theme::EVENTS,
+            ));
             frame.render_stateful_widget(
                 table,
                 area,
@@ -65,20 +70,22 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
                 event.backend, event.confidence, event.observation_kind, event.session_id.map(|id| id.to_string()).unwrap_or_else(|| "Unlinked".into()), event.id,
                 if event.arguments.is_empty() { "None recorded".into() } else { event.arguments.join(" ") },
                 serde_json::to_string_pretty(&event.metadata).unwrap_or_default());
-            app.detail_scroll_limit.set(text_panel(
+            app.detail_scroll_limit.set(text_panel_color(
                 frame,
                 "Event details · PgUp/PgDn scroll",
                 &text,
                 area,
                 app.detail_scroll,
+                theme::EVENTS,
             ));
         } else {
-            text_panel(
+            text_panel_color(
                 frame,
                 "Event details",
                 "No event selected. Press Esc to return.",
                 area,
                 0,
+                theme::EVENTS,
             );
         }
     }

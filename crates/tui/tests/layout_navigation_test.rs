@@ -64,7 +64,7 @@ fn every_view_keeps_navigation_and_footer_visible_at_supported_sizes() {
                 text.contains("6 Service"),
                 "navigation clipped at {width}x{height}:\n{text}"
             );
-            assert!(text.contains("q quit"), "footer clipped: {text}");
+            assert!(text.contains("[q / Ctrl+C] Exit"), "footer clipped: {text}");
             assert!(text.contains("User scope"));
         }
     }
@@ -150,7 +150,7 @@ fn service_actions_are_local_and_confirmation_can_be_cancelled() {
         assert!(!ui::context_keys(&app).contains("Svc"));
     }
     app.current_tab = CurrentTab::Service;
-    app.handle_key(KeyCode::Enter);
+    app.handle_key(KeyCode::Char('m'));
     assert!(matches!(app.service_dialog, Some(ServiceDialog::Choose(0))));
     for _ in 0..5 {
         app.handle_key(KeyCode::Down);
@@ -171,7 +171,7 @@ fn help_is_contextual_and_fits_a_standard_terminal() {
     app.handle_key(KeyCode::Char('?'));
     let text = screen(&app, 80, 24);
     assert!(text.contains("Close help"));
-    assert!(text.contains("m manage selected entry"));
+    assert!(text.contains("Manage selected entry") && text.contains("Scan executables"));
     assert!(!text.contains("Setup & start"));
     app.handle_key(KeyCode::Esc);
     assert!(!app.showing_help);
@@ -271,5 +271,180 @@ fn setup_and_standalone_do_not_spawn_another_reported_running_daemon() {
             .unwrap()
             .0
             .contains("already running"));
+    }
+}
+
+#[test]
+fn archman_jump_keys_work_on_records_and_search_captures_them_as_text() {
+    let mut app = fixture();
+    app.current_tab = CurrentTab::Software;
+    app.handle_key(KeyCode::Char('G'));
+    assert_eq!(app.selected_software, 59);
+    app.handle_key(KeyCode::Char('g'));
+    assert_eq!(app.selected_software, 0);
+    app.handle_key(KeyCode::Char('/'));
+    for ch in "gGq".chars() {
+        app.handle_key(KeyCode::Char(ch));
+    }
+    assert_eq!(app.software_query, "gGq");
+    assert!(app.has_modal());
+}
+
+#[test]
+fn inventory_search_is_available_from_every_category() {
+    let mut app = fixture();
+    for number in '1'..='6' {
+        app.handle_key(KeyCode::Char(number));
+        app.missing_only = true;
+        app.handle_key(KeyCode::Char('/'));
+        assert_eq!(app.current_tab, CurrentTab::Software);
+        assert!(app.search_backup.is_some());
+        if number != '2' {
+            assert!(!app.missing_only);
+        }
+        app.handle_key(KeyCode::Esc);
+    }
+}
+
+#[test]
+fn escape_returns_from_details_before_clearing_inventory_filters() {
+    let mut app = fixture();
+    app.current_tab = CurrentTab::Software;
+    app.software_query = "tool".into();
+    app.missing_only = true;
+    app.handle_key(KeyCode::Enter);
+    app.handle_key(KeyCode::Esc);
+    assert!(!app.details_open);
+    assert_eq!(app.software_query, "tool");
+    assert!(app.missing_only);
+    app.handle_key(KeyCode::Esc);
+    assert!(app.software_query.is_empty());
+    assert!(!app.missing_only);
+}
+
+#[test]
+fn inline_service_actions_are_visible_and_require_confirmation() {
+    let mut app = fixture();
+    app.current_tab = CurrentTab::Service;
+    let before = app.service_status.details.clone();
+    let text = screen(&app, 80, 24);
+    assert!(text.contains("Set up and start monitoring"));
+    assert!(text.contains("Remove service setup"));
+    app.handle_key(KeyCode::Char('G'));
+    assert_eq!(app.selected_service, 5);
+    app.handle_key(KeyCode::Enter);
+    assert!(matches!(
+        app.service_dialog,
+        Some(ServiceDialog::Confirm(
+            installmon_tui::app::ServiceCommand::Uninstall
+        ))
+    ));
+    app.handle_key(KeyCode::Char('n'));
+    assert!(app.service_dialog.is_none());
+    assert_eq!(app.selected_service, 5);
+    assert_eq!(app.service_status.details, before);
+}
+
+#[test]
+fn service_runtime_details_scroll_without_changing_the_selected_action() {
+    let mut app = fixture();
+    app.current_tab = CurrentTab::Service;
+    app.selected_service = 3;
+    app.handle_key(KeyCode::Char('v'));
+    screen(&app, 80, 24);
+    app.handle_key(KeyCode::Char('G'));
+    assert_eq!(app.selected_service, 3);
+    assert!(app.detail_scroll > 0);
+    app.handle_key(KeyCode::Esc);
+    assert!(!app.details_open);
+    assert_eq!(app.detail_scroll, 0);
+}
+
+#[test]
+fn theme_uses_distinct_category_and_status_colors_and_preserves_monochrome_cues() {
+    use installmon_database::BinaryStatus;
+    use installmon_tui::{app::NoticeKind, ui::theme};
+    use ratatui::{
+        buffer::Buffer,
+        layout::Rect,
+        style::{Color, Modifier, Style},
+    };
+    let colors = [
+        CurrentTab::Dashboard,
+        CurrentTab::Software,
+        CurrentTab::Sessions,
+        CurrentTab::Events,
+        CurrentTab::Audit,
+        CurrentTab::Service,
+    ]
+    .map(theme::category);
+    for (i, color) in colors.iter().enumerate() {
+        assert!(!colors[..i].contains(color));
+    }
+    assert_eq!(theme::binary(BinaryStatus::Missing).fg, Some(Color::Red));
+    assert_eq!(theme::binary(BinaryStatus::Present).fg, Some(Color::Green));
+    assert_eq!(
+        theme::binary(BinaryStatus::Inaccessible).fg,
+        Some(Color::Yellow)
+    );
+    let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 1));
+    buffer.set_string(
+        0,
+        0,
+        "> selected",
+        Style::default()
+            .fg(Color::Green)
+            .bg(Color::Blue)
+            .add_modifier(Modifier::BOLD),
+    );
+    theme::monochrome(&mut buffer);
+    assert_eq!(buffer[(0, 0)].symbol(), ">");
+    assert!(buffer
+        .content
+        .iter()
+        .all(|c| c.fg == Color::Reset && c.bg == Color::Reset));
+    assert!(buffer[(0, 0)].modifier.contains(Modifier::BOLD));
+    let mut app = fixture();
+    app.set_error("Example failure");
+    assert_eq!(app.status_kind, NoticeKind::Error);
+    assert!(screen(&app, 80, 24).contains("[ERROR] Example failure"));
+    app.set_success("Done");
+    assert_eq!(app.status_kind, NoticeKind::Success);
+}
+
+#[test]
+fn preview_archman_style_dashboard() {
+    let mut app = fixture();
+    app.current_tab = CurrentTab::Software;
+    app.software_list.truncate(4);
+    for (record, (name, path)) in app.software_list.iter_mut().zip([
+        ("sh", "/usr/bin/sh"),
+        ("env", "/usr/bin/env"),
+        ("git", "/usr/bin/git"),
+        ("old-tool", "/opt/removed/old-tool"),
+    ]) {
+        record.name = name.into();
+        record.primary_binary_path = Some(path.into());
+    }
+    let mut terminal = Terminal::new(TestBackend::new(120, 34)).unwrap();
+    terminal.draw(|frame| ui::render(frame, &app)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let text = buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(text.contains("Categories"));
+    assert!(text.contains("Command list"));
+    if let Some(directory) = std::env::var_os("INSTALLMON_PREVIEW_DIR") {
+        let dir = std::path::PathBuf::from(directory);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cells=buffer.content.iter().map(|cell|serde_json::json!({"text":cell.symbol(),"fg":format!("{:?}",cell.fg),"bold":cell.modifier.contains(ratatui::style::Modifier::BOLD)})).collect::<Vec<_>>();
+        std::fs::write(
+            dir.join("software.json"),
+            serde_json::to_vec(&serde_json::json!({"width":120,"height":34,"cells":cells}))
+                .unwrap(),
+        )
+        .unwrap();
     }
 }

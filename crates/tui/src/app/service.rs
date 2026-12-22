@@ -10,8 +10,8 @@ impl App {
     pub fn setup_service(&mut self) {
         let is_system = self.is_system;
         match install_and_start_service(is_system) {
-            Ok(msg) => self.set_status(format!("✓ {}", msg)),
-            Err(e) => self.set_status(format!("✗ Setup failed: {}", e)),
+            Ok(msg) => self.set_success(msg),
+            Err(e) => self.set_error(format!("Setup failed: {}", e)),
         }
         let _ = self.refresh();
     }
@@ -20,13 +20,13 @@ impl App {
         let is_system = self.is_system;
         if self.service_status.state == ServiceState::Running {
             match stop_service(is_system) {
-                Ok(msg) => self.set_status(format!("✓ {}", msg)),
-                Err(e) => self.set_status(format!("✗ Stop failed: {}", e)),
+                Ok(msg) => self.set_success(msg),
+                Err(e) => self.set_error(format!("Stop failed: {}", e)),
             }
         } else {
             match start_service(is_system) {
-                Ok(msg) => self.set_status(format!("✓ {}", msg)),
-                Err(e) => self.set_status(format!("✗ Start failed: {}", e)),
+                Ok(msg) => self.set_success(msg),
+                Err(e) => self.set_error(format!("Start failed: {}", e)),
             }
         }
         let _ = self.refresh();
@@ -35,8 +35,8 @@ impl App {
     pub fn restart_service(&mut self) {
         let is_system = self.is_system;
         match restart_service(is_system) {
-            Ok(msg) => self.set_status(format!("✓ {}", msg)),
-            Err(e) => self.set_status(format!("✗ Restart failed: {}", e)),
+            Ok(msg) => self.set_success(msg),
+            Err(e) => self.set_error(format!("Restart failed: {}", e)),
         }
         let _ = self.refresh();
     }
@@ -45,13 +45,13 @@ impl App {
         let is_system = self.is_system;
         if self.service_status.is_enabled {
             match disable_service(is_system) {
-                Ok(msg) => self.set_status(format!("✓ {}", msg)),
-                Err(e) => self.set_status(format!("✗ Disable failed: {}", e)),
+                Ok(msg) => self.set_success(msg),
+                Err(e) => self.set_error(format!("Disable failed: {}", e)),
             }
         } else {
             match enable_service(is_system) {
-                Ok(msg) => self.set_status(format!("✓ {}", msg)),
-                Err(e) => self.set_status(format!("✗ Enable failed: {}", e)),
+                Ok(msg) => self.set_success(msg),
+                Err(e) => self.set_error(format!("Enable failed: {}", e)),
             }
         }
         let _ = self.refresh();
@@ -60,11 +60,11 @@ impl App {
     pub fn spawn_standalone(&mut self) {
         let is_system = self.is_system;
         match spawn_standalone_daemon(is_system) {
-            Ok(pid) => self.set_status(format!(
-                "✓ Standalone background daemon spawned (PID: {})",
+            Ok(pid) => self.set_success(format!(
+                "Standalone background daemon spawned (PID: {})",
                 pid
             )),
-            Err(e) => self.set_status(format!("✗ Spawn failed: {}", e)),
+            Err(e) => self.set_error(format!("Spawn failed: {}", e)),
         }
         let _ = self.refresh();
     }
@@ -72,8 +72,8 @@ impl App {
     pub fn uninstall_service(&mut self) {
         let is_system = self.is_system;
         match uninstall_service(is_system) {
-            Ok(msg) => self.set_status(format!("✓ {}", msg)),
-            Err(e) => self.set_status(format!("✗ Uninstall failed: {}", e)),
+            Ok(msg) => self.set_success(msg),
+            Err(e) => self.set_error(format!("Uninstall failed: {}", e)),
         }
         let _ = self.refresh();
     }
@@ -82,7 +82,7 @@ impl App {
         if self.service_status.state == ServiceState::Running
             && matches!(command, ServiceCommand::Setup | ServiceCommand::Standalone)
         {
-            self.set_status("Monitoring is already running. Stop it before setting up or starting another daemon.");
+            self.set_warning("Monitoring is already running. Stop it before setting up or starting another daemon.");
             return;
         }
         match command {
@@ -104,7 +104,10 @@ impl App {
                         selected = (selected + 1).min(ServiceCommand::ALL.len() - 1)
                     }
                     KeyCode::Up | KeyCode::Char('k') => selected = selected.saturating_sub(1),
+                    KeyCode::Home | KeyCode::Char('g') => selected = 0,
+                    KeyCode::End | KeyCode::Char('G') => selected = ServiceCommand::ALL.len() - 1,
                     KeyCode::Enter => {
+                        self.selected_service = selected;
                         let command = ServiceCommand::ALL[selected];
                         self.service_dialog = Some(ServiceDialog::Confirm(command));
                         return;
@@ -116,7 +119,7 @@ impl App {
             ServiceDialog::Confirm(command) => match code {
                 KeyCode::Char('y') => self.run_service_command(command),
                 KeyCode::Char('n') | KeyCode::Esc | KeyCode::Char('q') => {
-                    self.service_dialog = Some(ServiceDialog::Choose(0))
+                    self.service_dialog = None
                 }
                 _ => self.service_dialog = Some(ServiceDialog::Confirm(command)),
             },

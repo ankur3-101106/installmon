@@ -100,11 +100,11 @@ impl App {
                 KeyCode::Esc => self.inventory_dialog = Some(InventoryDialog::Choose(sw)),
                 KeyCode::Enter => match self.db.relink_missing_software(sw.id, Path::new(&input)) {
                     Ok(()) => {
-                        self.set_status("Relinked executable; history preserved.");
+                        self.set_success("Relinked executable; history preserved.");
                         let _ = self.refresh();
                     }
                     Err(e) => {
-                        self.set_status(format!("Relink failed: {}", e));
+                        self.set_error(format!("Relink failed: {}", e));
                         self.inventory_dialog = Some(InventoryDialog::Relink(sw, input));
                     }
                 },
@@ -121,10 +121,10 @@ impl App {
             InventoryDialog::Forget(sw) => match code {
                 KeyCode::Char('y') => match self.db.forget_missing_software(sw.id) {
                     Ok(()) => {
-                        self.set_status("Missing inventory entry forgotten. No files removed.");
+                        self.set_success("Missing inventory entry forgotten. No files removed.");
                         let _ = self.refresh();
                     }
-                    Err(e) => self.set_status(format!("Cannot forget: {}", e)),
+                    Err(e) => self.set_error(format!("Cannot forget: {}", e)),
                 },
                 KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('q') => {
                     self.inventory_dialog = Some(InventoryDialog::Choose(sw));
