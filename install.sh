@@ -370,10 +370,10 @@ install_installmon() {
             log_warn "Installed release (${LATEST_VERSION}) does not include the 'service'/'daemon' subcommands yet."
             if [[ "${is_system}" == "true" ]]; then
                 echo "     To use background service monitoring now, build from main:"
-                echo -e "     ${C_CYAN}cargo build --workspace --release && sudo install -m 0755 target/release/installmon ${install_dir}/installmon${C_RESET}"
+                echo -e "     ${C_CYAN}cargo build --workspace --release --locked && sudo install -m 0755 target/release/installmon ${install_dir}/installmon${C_RESET}"
             else
                 echo "     To use background service monitoring now, build from main:"
-                echo -e "     ${C_CYAN}cargo build --workspace --release && install -m 0755 target/release/installmon ${install_dir}/installmon${C_RESET}"
+                echo -e "     ${C_CYAN}cargo build --workspace --release --locked && install -m 0755 target/release/installmon ${install_dir}/installmon${C_RESET}"
             fi
         else
             local svc_ok=true

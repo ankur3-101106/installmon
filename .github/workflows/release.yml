@@ -64,10 +64,10 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Verify clippy lints
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Run workspace tests
-        run: cargo test --workspace --verbose
+        run: cargo test --workspace --locked --verbose
 
   build-release:
     name: Build ${{ matrix.target }}
@@ -123,10 +123,10 @@ jobs:
       - name: Build release binary
         run: |
           if [ "${{ matrix.use_cross }}" = "true" ]; then
-            cross build --release --target ${{ matrix.target }} --bin installmon
+            cross build --release --locked --target ${{ matrix.target }} --bin installmon
             echo "BINARY_PATH=target/${{ matrix.target }}/release/installmon" >> "$GITHUB_ENV"
           else
-            cargo build --release --target ${{ matrix.target }} --bin installmon
+            cargo build --release --locked --target ${{ matrix.target }} --bin installmon
             echo "BINARY_PATH=target/${{ matrix.target }}/release/installmon" >> "$GITHUB_ENV"
           fi
 
@@ -157,9 +157,10 @@ jobs:
           mkdir -p staging
           cp "${BINARY_PATH}" staging/installmon
           chmod 0755 staging/installmon
-          cp README.md LICENSE staging/
+          cp README.md LICENSE CONTRIBUTING.md COMMIT.md staging/
+          cp -R docs staging/docs
 
-          tar -czf "${ARCHIVE_NAME}" -C staging installmon README.md LICENSE
+          tar -czf "${ARCHIVE_NAME}" -C staging installmon README.md LICENSE CONTRIBUTING.md COMMIT.md docs
           rm -rf staging
 
           echo "ARCHIVE_NAME=${ARCHIVE_NAME}" >> "$GITHUB_ENV"
@@ -211,11 +212,11 @@ jobs:
           InstallMon is a Linux-native software installation monitoring and provenance tracking system written in Rust.
 
           ### What's New & Highlights
-          - Verified multi-architecture release matrix supporting x86_64 and AArch64 (ARM64).
+          - Four-target build matrix for x86_64 and AArch64; host smoke tests run on x86_64 GNU.
           - Universal statically linked binaries (musl) and dynamically linked binaries (glibc).
-          - Integrated Ratatui terminal dashboard (TUI) with 6 views: Dashboard, Software, Sessions, Events, Audit, and Service.
+          - Ratatui terminal interface with Overview, Software, Sessions, Events, Health, and Service views.
           - Autonomous continuous background daemon supporting systemd user/system services and standalone process mode.
-          - Inotify filesystem mutation monitoring and /proc process activity tracking.
+          - Inotify directory observation and /proc polling; complete installation provenance remains in progress.
           - Sensitive credential, password, token, URL, and private key sanitization at ingest time.
           - Embedded SQLite WAL-mode persistence with transactional event batching.
 

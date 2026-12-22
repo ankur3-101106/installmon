@@ -14,7 +14,7 @@ if [[ -z "${VERSION}" ]]; then
     if git describe --tags --exact-match >/dev/null 2>&1; then
         VERSION="$(git describe --tags --exact-match)"
     else
-        VERSION="v$(cargo metadata --no-deps --format-version 1 | grep -o '"version":"[^"]*"' | head -1 | cut -d'"' -f4)"
+        VERSION="v$(cargo metadata --locked --no-deps --format-version 1 | grep -o '"version":"[^"]*"' | head -1 | cut -d'"' -f4)"
     fi
 fi
 
@@ -39,11 +39,11 @@ mkdir -p "${STAGING_DIR}"
 
 if [[ "${TARGET}" == "${HOST_TARGET}" ]]; then
     echo "Building for host target (${TARGET})..."
-    cargo build --release --bin installmon
+    cargo build --release --locked --bin installmon
     BINARY_PATH="target/release/installmon"
 else
     echo "Building for cross/specified target (${TARGET})..."
-    cargo build --release --target "${TARGET}" --bin installmon
+    cargo build --release --locked --target "${TARGET}" --bin installmon
     BINARY_PATH="target/${TARGET}/release/installmon"
 fi
 
@@ -64,10 +64,11 @@ ARCHIVE_PATH="${DIST_DIR}/${ARCHIVE_NAME}"
 
 cp "${BINARY_PATH}" "${STAGING_DIR}/installmon"
 chmod 0755 "${STAGING_DIR}/installmon"
-cp README.md LICENSE "${STAGING_DIR}/"
+cp README.md LICENSE CONTRIBUTING.md COMMIT.md "${STAGING_DIR}/"
+cp -R docs "${STAGING_DIR}/docs"
 
 echo "Creating release archive: ${ARCHIVE_NAME}..."
-tar -czf "${ARCHIVE_PATH}" -C "${STAGING_DIR}" installmon README.md LICENSE
+tar -czf "${ARCHIVE_PATH}" -C "${STAGING_DIR}" installmon README.md LICENSE CONTRIBUTING.md COMMIT.md docs
 rm -rf "${STAGING_DIR}"
 
 # Compute SHA256 checksum
