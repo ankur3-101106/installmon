@@ -1,161 +1,88 @@
-# Development & Contributing Guide: InstallMon
+# Development workflow
 
-[InstallMon](../../README.md) > [Documentation Hub](../README.md) > Development Guide
+[Documentation](../README.md) → Development workflow
 
-Thank you for your interest in contributing to InstallMon! This guide details the local development setup, code formatting standards, linting requirements, test suites, and release packaging procedures.
+Use Linux with Rust **1.89.0 or newer**, Cargo, Python 3.9 or newer, and a C compiler. The
+repository's toolchain file selects stable Rust with rustfmt and Clippy. SQLite is
+bundled; you do not need the SQLite CLI for ordinary builds or tests.
 
----
-
-## Toolchain & Environment Requirements
-
-- **Language**: Rust (Stable channel).
-- **Minimum Supported Rust Version (MSRV)**: **1.80.0** (due to `std::sync::LazyLock`).
-- **Platform**: Linux (x86_64 or AArch64). WSL2 is fully supported for local development.
-- **Dependencies**: SQLite3 development headers are not strictly required because `rusqlite` is configured with the `bundled` feature.
+## Build and run
 
 ```bash
-# Check Rust compiler version
-rustc --version
-# Output must be >= 1.80.0
+cargo build --workspace --locked
+cargo run --locked --bin installmon -- --database /tmp/installmon-dev.db tui
 ```
 
----
+Use a temporary or explicit development database when trying changes. Without
+`--database`, commands can read and modify your normal inventory.
 
-## Workspace Structure
+## Run checks
 
-InstallMon is organized as a unified Cargo workspace across 5 modular crates:
-
-```text
-installmon/
-├── Cargo.toml                  # Workspace manifest (MSRV 1.80.0, license, repo URL)
-├── crates/
-│   ├── core/                   # Event models, provenance types, sensitive argument sanitizer
-│   ├── platform/               # Capability detector, OS detection, path resolution, service manager
-│   ├── database/               # SQLite connection, WAL pragmas, schema migrations (v1)
-│   ├── tui/                    # Ratatui terminal dashboard, 6 views, keyboard navigation
-│   └── cli/                    # CLI entrypoint (installmon), subcommands, daemon loop
-├── docs/                       # Technical documentation and architecture guides
-└── scripts/
-    ├── install.sh              # Unified interactive installation and lifecycle assistant
-    └── build-release.sh        # Multi-architecture release packaging script
-```
-
----
-
-## Development Workflow
-
-### 1. Verification & Compilation
 ```bash
-# Type check all crates in workspace
-cargo check --workspace
-
-# Build unoptimized debug binaries
-cargo build --workspace
-
-# Build optimized release binaries
-cargo build --workspace --release
+./scripts/check.sh
 ```
 
-### 2. Code Formatting Standards
-InstallMon enforces standard Rust formatting across all files:
+The script checks documentation targets, shell syntax, identical installer copies,
+formatting, strict Clippy, tests, release compilation, and simple CLI commands on a
+temporary database. It does not install binaries, change services, publish releases,
+or alter your normal database.
+
+Individual checks:
+
 ```bash
-# Verify formatting (fails CI if unformatted)
+python3 scripts/check-docs.py
 cargo fmt --all -- --check
-
-# Auto-format all code
-cargo fmt --all
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --workspace --release --locked
+cargo +1.89.0 check --workspace --locked
 ```
 
-### 3. Clippy Lints
-All code must compile with **zero warnings** under strict Clippy checks:
-```bash
-cargo clippy --workspace --all-targets -- -D warnings
-```
+The last command needs that toolchain installed. The minimum version reflects the
+locked dependencies as well as this project's syntax. Stable and minimum-version
+checks are separate jobs in CI. Updating dependencies may require revisiting both.
+Do not claim a platform is runtime-tested simply because a cross-build succeeds.
 
-### 4. Running Test Suites
-InstallMon maintains unit tests and integration tests covering the sanitizer, platform detection, database migrations, and event persistence:
-```bash
-# Run all workspace unit and integration tests
-cargo test --workspace --verbose
+## Tests worth adding
 
-# Run tests for a specific crate
-cargo test -p installmon-core
-cargo test -p installmon-database
-cargo test -p installmon-platform
-```
+Use regression cases that exercise observable behavior. CLI/database integration
+tests cover inventory preview/confirmation, broken links, relinking, and preserved
+history. TUI tests cover filtered selection, responsive rendering, scrolling,
+contextual keys, and cancelled service actions. Service tests must avoid operating
+on the real host unless explicitly run as a manual operational check.
 
----
+Run a single group with `cargo test -p installmon-tui` or
+`cargo test -p installmon-cli --test inventory_management_test`.
 
-## Local Smoke Testing
+## Dependencies and formatting
 
-Before submitting changes, test the release binary directly:
+Keep `Cargo.lock` in source control and use `--locked` in repeatable builds. Make
+intentional dependency updates separately from unrelated code changes. Run
+`cargo fmt --all` to apply Rust formatting. Keep both installer files identical.
 
-```bash
-# Compile release binary
-cargo build --workspace --release
+For documentation-only work, run the documentation checker and review claims
+against the implementation; a full Rust rebuild is unnecessary.
 
-# Run smoke test commands against a temporary database
-./target/release/installmon --version
-./target/release/installmon --help
-./target/release/installmon --database /tmp/dev-test.db status
-./target/release/installmon --database /tmp/dev-test.db capabilities
-./target/release/installmon --database /tmp/dev-test.db scan
-./target/release/installmon --database /tmp/dev-test.db audit
+## Review and commits
 
-# Clean up
-rm -f /tmp/dev-test.db*
-```
+Read [the source map](repository.md) and [commit rules](../../COMMIT.md). Keep commits
+coherent, preserve other working tree changes, and explain behavior and validation.
+Use `git` for local history and `gh` for pull requests and CI results. CI runs on
+branch pushes and pull requests targeting `main`.
 
----
-
-## Release Packaging Script
-
-The repository includes a standalone packaging script in `scripts/build-release.sh`:
+## Local release packaging
 
 ```bash
-# Package for host architecture
 ./scripts/build-release.sh
-
-# Or specify target triple and release tag
+# Or select an installed target and an archive version:
 ./scripts/build-release.sh x86_64-unknown-linux-musl v0.1.0
 ```
 
-The script will:
-1. Compile the release binary using `cargo` (or `cross` for cross-compilation).
-2. Strip debug symbols using `strip` or `llvm-strip`.
-3. Package `installmon`, `README.md`, and `LICENSE` into a versioned `.tar.gz` archive.
-4. Generate corresponding `.sha256` checksums.
+The script uses Cargo and an already configured target/linker. It does not install
+cross-compilation tools. It creates an archive containing the binary, license, README, contributor guides,
+and documentation, plus a `.sha256` file in ignored `dist/`.
+The GitHub release workflow separately uses `cross` for selected targets and
+publishes a combined `SHA256SUMS` file. Host smoke tests do not cover all architectures.
 
----
-
-## Continuous Integration (CI)
-
-Every pull request and push to `main` triggers automated CI via [.github/workflows/ci.yml](../../.github/workflows/ci.yml):
-1. **Formatting & Lints**: Runs `cargo fmt --check` and `cargo clippy -- -D warnings`.
-2. **Unit & Integration Tests**: Runs `cargo test --workspace`.
-3. **Build & Smoke Tests**: Compiles `--release` binary and executes CLI smoke commands.
-
-Ensure all local checks pass before pushing to GitHub.
-
----
-
-## Conventional Commit Standards
-
-Please format commit messages according to conventional commit guidelines:
-- `feat:` New features or capabilities.
-- `fix:` Bug fixes and corrections.
-- `docs:` Documentation additions or updates.
-- `ci:` GitHub Actions workflow updates.
-- `chore:` Dependency or metadata maintenance.
-
----
-
-## Related Documentation & Next Steps
-
-- 🏗️ [Architecture Overview](../architecture/overview.md) — Internal subsystems and component interactions.
-- 🗄️ [Database Schema Specification](../database/schema.md) — Schema migrations and entity models.
-- 🗺️ [Project Roadmap](../roadmap.md) — Active features and planned future contributions.
-
----
-
-[← Back to Documentation Hub](../README.md) | [← Back to Main README](../../README.md)
+Release tags matching `v*` trigger publication. Creating tags or publishing a release
+is a separate task; ordinary development checks do not do either.

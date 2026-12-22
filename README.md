@@ -1,217 +1,111 @@
-<div align="center">
+# InstallMon
 
-# 📦 InstallMon
+InstallMon keeps a local inventory of Linux executables and records some software
+installation activity. It has a command-line interface and a terminal interface
+(TUI). Records are stored in SQLite on your machine.
 
-**Linux Software Installation Monitoring & Provenance Tracking**
+This is an early project. It can show that an executable was discovered or that an
+installer command was observed. It does **not yet reliably prove which command
+installed each file**. See [current limits](docs/reference/limitations.md).
 
-[![CI](https://github.com/ankur3-101106/installmon/actions/workflows/ci.yml/badge.svg)](https://github.com/ankur3-101106/installmon/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/ankur3-101106/installmon?color=blue&label=release)](https://github.com/ankur3-101106/installmon/releases)
-[![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue.svg)](LICENSE)
-[![MSRV](https://img.shields.io/badge/MSRV-1.80.0%2B-orange.svg)](https://www.rust-lang.org/)
-[![Platform](https://img.shields.io/badge/Platform-Linux-brightgreen.svg)](docs/compatibility/matrix.md)
-[![Architecture](https://img.shields.io/badge/Architecture-x86__64%20%7C%20aarch64-blueviolet.svg)](docs/compatibility/matrix.md)
+## Start here
 
-<p align="center">
-  <a href="#-key-highlights">Highlights</a> •
-  <a href="#-quick-start">Quick Start</a> •
-  <a href="#-terminal-ui-preview">TUI Preview</a> •
-  <a href="#-how-it-works">Architecture</a> •
-  <a href="docs/">Documentation Hub</a> •
-  <a href="docs/development/contributing.md">Contributing</a>
-</p>
+From this checkout, with Linux and Rust 1.89 or newer:
 
-</div>
+```bash
+cargo run --locked --bin installmon -- scan
+cargo run --locked --bin installmon -- tui
+```
 
----
+These commands use your normal inventory database. For an isolated trial:
 
-### What is InstallMon?
+```bash
+cargo run --locked --bin installmon -- --database /tmp/installmon-demo.db scan
+cargo run --locked --bin installmon -- --database /tmp/installmon-demo.db tui
+```
 
-**InstallMon** observes how software enters, gets installed, and changes within a Linux host. It records installation workflows, reconstructs execution history, identifies installed software binaries, and maintains provenance records—**without wrapping package managers or modifying system execution flows**.
+Scanning adds existing executables to the inventory. Continuous monitoring starts
+only when you run the daemon or set up its service.
 
-Modern Linux hosts accumulate software through many disconnected vectors—native package managers (`apt`, `pacman`, `dnf`), language ecosystem installers (`cargo`, `pip`, `npm`, `uv`, `go install`), source compilation (`make`, `cmake`), ad-hoc scripts (`curl ... | bash`), and unpacked archives (`tar -xzf`).
+For installation and first use, follow the [quick start](docs/getting-started/quickstart.md).
+An older installed binary may have fewer commands than this checkout, even if both
+report version `0.1.0`. Check `installmon --help` when a command is missing.
 
-Most distributions only track software installed through their native package manager. Software installed via other vectors remains invisible to system audits, creating configuration drift, blind spots, and untracked binaries. **InstallMon closes this gap** by operating non-invasively as a background observer and maintaining a local, queryable provenance catalog in SQLite WAL mode.
+## What works today
 
----
+| Task | How |
+| --- | --- |
+| Find existing executables | `installmon scan` or scan specific directories |
+| Browse and search inventory | `installmon tui`, then Software (`2`) |
+| Review missing paths | `installmon list --missing` |
+| Keep, relink, or forget a stale entry | Software → `m`, or `installmon software --help` |
+| Inspect recorded activity | Sessions and Events in the TUI, or the CLI |
+| Check the database and missing binaries | `installmon audit` |
+| Observe installer processes and selected directories | `installmon daemon` |
+| Manage background monitoring | Service (`6`) → `Enter`, or `installmon service` |
 
-## ⚡ The InstallMon Difference
+The daemon uses `/proc` polling and inotify. eBPF, Linux Audit, and fanotify event
+collectors are planned. Kernel capability probes do not activate those collectors.
+The [roadmap](docs/roadmap.md) gives the implementation order and completion criteria.
 
-| Traditional Linux System | With InstallMon Installed |
-| :--- | :--- |
-| ❌ Ad-hoc installs (`curl \| bash`) leave no audit trail | ✅ Every installer process & child execution is captured and correlated |
-| ❌ Binaries in `~/.local/bin` and `~/.cargo/bin` are untracked | ✅ Inotify directory watches automatically register newly placed binaries |
-| ❌ Plaintext credentials in scripts leak into shell history | ✅ Ingest-time scrubber redacts tokens, passwords, and private keys |
-| ❌ Missing or deleted executables cause silent failures | ✅ `installmon audit` checks physical filesystem state against database records |
-| ❌ Tool wrappers slow down execution pipelines | ✅ Completely out-of-band: zero wrappers, zero interceptors, zero slowdown |
+## Terminal interface
 
----
+There are six views: Overview, Software, Sessions, Events, Health, and Service.
+The navigation bar stays in place. The footer explains actions for the current view.
 
-## 🖥️ Terminal UI Preview
+- `Tab` or `1`–`6`: choose a view.
+- In Software: `/` searches, `f` switches all/missing, `s` scans, `m` opens actions.
+- `Enter`: open details; `Esc`: return. Details scroll with `PgUp` / `PgDn`.
+- In Service: `Enter` opens the action menu. Changes require confirmation.
+- `?`: help for the current view. `q`: quit.
 
-InstallMon includes an interactive terminal user interface built with [Ratatui](https://github.com/ratatui/ratatui):
+An 80 × 24 terminal is supported. See the [TUI guide](docs/user-guide/tui.md).
+
+## Configuration
+
+There is no configuration file yet. Command flags select the database and scope;
+environment variables control standard data locations and logging. Watch roots and
+the polling interval are fixed in the daemon.
+
+Start with **user scope**: run without `sudo` or `--system`. Running as root
+selects system scope automatically. Always check `installmon status --json` for
+the actual database path. See [configuration](docs/operations/configuration.md).
+
+## Repository layout
 
 ```text
-┌─ InstallMon v0.1.0 ────────────────────────────────────────────────────────────────────────┐
-│  [1] Dashboard    [2] Software    [3] Sessions    [4] Events    [5] Audit    [6] Service   │
-├────────────────────────────────────────────────────────────────────────────────────────────┤
-│ Host: Linux 6.8 [x86_64]   • Scope: User (Unprivileged)  • Mode: SQLite WAL (Normal sync)  │
-│ Backends: [procfs (800ms)] [inotify]                     • Daemon: Active (PID 4821)       │
-│ Database: 1,420 Events     • 14 Sessions                 • 64 Tracked Binaries             │
-├────────────────────────────────────────────────────────────────────────────────────────────┤
-│ TRACKED SOFTWARE INVENTORY                                                                 │
-│ NAME       SCOPE   DISCOVERED            PRIMARY BINARY PATH                               │
-│ ripgrep    User    2026-11-19 14:12:05   /home/user/.cargo/bin/rg                          │
-│ starship   User    2026-11-19 14:15:32   /home/user/.local/bin/starship                    │
-│ neovim     System  2026-11-19 14:18:10   /usr/local/bin/nvim                               │
-│ uv         User    2026-11-19 14:22:45   /home/user/.local/bin/uv                          │
-├────────────────────────────────────────────────────────────────────────────────────────────┤
-│ [1..6] Tabs | [j/k] Scroll | [s] Scan PATH | [r] Refresh | [?] Help Modal | [q] Exit       │
-└────────────────────────────────────────────────────────────────────────────────────────────┘
+installmon/
+├── crates/
+│   ├── core/       Event types, provenance models, argument redaction
+│   ├── platform/   Linux detection, paths, background service management
+│   ├── database/   SQLite schema and data access
+│   ├── cli/        Command options, command handlers, monitoring daemon
+│   └── tui/        Application state, input handling, screen rendering
+├── docs/
+│   ├── getting-started/  First run and installation
+│   ├── user-guide/       Inventory and terminal workflows
+│   ├── operations/       Settings, services, backups, troubleshooting
+│   ├── reference/        Commands, storage, compatibility, limits
+│   └── development/      Source map, architecture, contribution workflow
+├── scripts/        Checks and release packaging
+├── install.sh      Interactive release installer
+├── Cargo.toml      Workspace settings
+├── Cargo.lock      Exact dependency versions
+├── COMMIT.md       Commit rules
+└── CONTRIBUTING.md Contributor entry point
 ```
 
----
-
-## 🚀 Key Highlights
-
-- **🔍 Filesystem & Process Ingestion**: Multi-directory `inotify` observation on executable paths (`/usr/local/bin`, `~/.local/bin`, `~/.cargo/bin`) paired with periodic `/proc` process polling.
-- **🛡️ Ingest-Time Secret Sanitization**: Built-in credential scrubber that redacts passwords, tokens, API keys, HTTP Authorization headers, URL credentials, and private keys before records touch disk.
-- **🔗 Session Correlation & Provenance**: Automatically links initiating commands, process ancestry (PID/PPID/UID/EUID), and filesystem mutations into structured installation sessions.
-- **🖥️ Interactive Terminal UI (TUI)**: Rich Ratatui interface with 6 tabs (Dashboard, Software, Sessions, Events, Audit, Service) and direct background daemon management.
-- **💻 13-Subcommand CLI with JSON Output**: Formatted terminal tables or machine-readable JSON (`--json`) across all inspection, querying, and export commands.
-- **🗄️ Zero-Config Embedded SQLite (WAL Mode)**: Thread-safe local persistence with Write-Ahead Logging, automated schema migrations (`v1`), and integrity auditing.
-- **📦 Universal Static Binaries**: Self-contained `musl` binaries for `x86_64` and `aarch64` with zero dynamic library dependencies.
-
----
-
-## ⚙️ How It Works
-
-```mermaid
-flowchart TD
-    subgraph S1["1. Host Monitoring Backends"]
-        direction TB
-        B1["procfs Poller (Active)<br/>• Scans /proc every 800ms<br/>• Classifies installer toolchains"]
-        B2["inotify Monitor (Active)<br/>• Watched bin & config directories<br/>• File creations, modifications & attributes"]
-        B3["Kernel BTF / eBPF (Probed)<br/>• Host capability detection<br/>• Planned tracepoint engine"]
-        B4["Linux Audit / fanotify (Probed)<br/>• Host capability detection<br/>• Planned mount interception"]
-    end
-
-    subgraph S2["2. Normalization & Security Ingest"]
-        direction TB
-        N1["Normalized Event Model<br/>(installmon-core)"]
-        N2["Credential & Argument Sanitizer<br/>• Redacts passwords, tokens, API keys<br/>• Scrubs URL credentials & auth headers<br/>• Replaces private key blocks"]
-    end
-
-    subgraph S3["3. Correlation & Session Engine"]
-        direction TB
-        C1["Session Lifecycle Manager<br/>• Maps process roots & EUID scope<br/>• Classifies workflow patterns"]
-        C2["Binary Discovery Engine<br/>• Automatic PATH executable registration"]
-    end
-
-    subgraph S4["4. Local Persistence Layer"]
-        direction TB
-        D1[("SQLite Database (WAL Mode)<br/>• Pragmas: WAL, foreign keys, busy timeout<br/>• Versioned schema migrations (v1)<br/>• Performance indexes on timestamp & session")]
-    end
-
-    subgraph S5["5. User Interfaces"]
-        direction TB
-        UI1["CLI: installmon<br/>• Formatted terminal tables<br/>• Machine-readable JSON (--json)"]
-        UI2["Interactive TUI: Ratatui Dashboard<br/>• 6 views: Dashboard, Software, Sessions, Events, Audit, Service<br/>• Centralized daemon lifecycle control"]
-    end
-
-    B1 & B2 --> N1
-    N1 --> N2
-    N2 --> C1 & C2
-    C1 & C2 --> D1
-    D1 --> UI1 & UI2
-```
-
----
-
-## ⚡ Quick Start
-
-### 1. Install via Unified Lifecycle Assistant (Recommended)
-
-One command installs or updates InstallMon, verifies SHA-256 checksums, and optionally configures the continuous background daemon:
+## Development
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ankur3-101106/installmon/main/install.sh | bash
+./scripts/check.sh
 ```
 
-> [!TIP]
-> The installer requires **zero root or sudo permissions** for User Mode (`~/.local/bin`). For system-wide deployment, choose System Mode (`/usr/local/bin`).
+This checks local documentation links, shell syntax, installer consistency, Rust
+formatting, Clippy, tests, the release build, and basic CLI behavior against a
+temporary database. See the [development guide](docs/development/contributing.md)
+and [source map](docs/development/repository.md).
 
-### 2. Take It for a Spin
+[Documentation index](docs/README.md) · [Roadmap](docs/roadmap.md) · [Commit rules](COMMIT.md)
 
-```bash
-# Check host environment and database metrics
-installmon status
-
-# Discover existing executables across PATH
-installmon scan
-
-# Launch the interactive terminal dashboard
-installmon
-```
-
----
-
-## 📚 Documentation Hub
-
-Detailed technical guides, command specifications, and architectural documentation are maintained in the [`docs/`](docs/) directory:
-
-| Guide | Description |
-| :--- | :--- |
-| [📦 **Installation & Lifecycle Guide**](docs/installation/guide.md) | Single-command installer, prebuilt archives, checksums, building from source, systemd setup, and uninstallation. |
-| [💻 **CLI Command Reference**](docs/cli/reference.md) | Complete reference for all 13 subcommands, global options, arguments, syntax, and JSON output formats. |
-| [🖥️ **Terminal User Interface (TUI) Guide**](docs/tui/guide.md) | Ratatui terminal dashboard walkthrough, 6 views, keyboard navigation, and centralized service control. |
-| [🏗️ **Architecture Overview**](docs/architecture/overview.md) | Ingestion pipeline breakdown, event normalization, session correlation, and Cargo workspace structure. |
-| [🗄️ **Database Schema Specification**](docs/database/schema.md) | Entity-relationship diagrams, SQLite WAL configuration, pragmas, schema migrations, and maintenance. |
-| [🔒 **Security & Argument Sanitization**](docs/security/sanitization.md) | Least privilege design, credential scrubbing rules, regex filters, offline-first policy, and audit boundaries. |
-| [🐧 **Platform Compatibility Matrix**](docs/compatibility/matrix.md) | Active vs probed capabilities (eBPF, fanotify, audit, procfs, inotify), Linux distros, and container environments. |
-| [🛠️ **Troubleshooting & FAQ**](docs/troubleshooting/faq.md) | Diagnosing permissions, SQLite database locks, terminal truecolor issues, systemd lingering, and common questions. |
-| [🚀 **Development & Contributing**](docs/development/contributing.md) | Rust toolchain requirements, formatting, Clippy lints, running test suites, release packaging, and CI workflows. |
-| [🗺️ **Project Roadmap**](docs/roadmap.md) | Implemented capabilities vs planned future enhancements (kernel eBPF tracepoints, netlink audit streaming). |
-
----
-
-## 💻 CLI Commands at a Glance
-
-| Command | Summary | Reference |
-| :--- | :--- | :--- |
-| `installmon` / `installmon tui` | Launch the interactive visual dashboard | [Docs](docs/tui/guide.md) |
-| `installmon status` | Display database metrics and backend health | [Docs](docs/cli/reference.md#installmon-status) |
-| `installmon capabilities` | Probe kernel BTF, inotify, fanotify, audit, libc, and init system | [Docs](docs/cli/reference.md#installmon-capabilities) |
-| `installmon list` | List all discovered software packages | [Docs](docs/cli/reference.md#installmon-list) |
-| `installmon scan [DIRS...]` | Scan PATH and target directories for executables | [Docs](docs/cli/reference.md#installmon-scan) |
-| `installmon inspect <NAME>` | View installation provenance, artifacts, and evidence | [Docs](docs/cli/reference.md#installmon-inspect) |
-| `installmon history` | View chronological timeline of installation sessions | [Docs](docs/cli/reference.md#installmon-history) |
-| `installmon sessions` | List tracked installation sessions in table format | [Docs](docs/cli/reference.md#installmon-sessions) |
-| `installmon events` | Query observed lifecycle events with filters and pagination | [Docs](docs/cli/reference.md#installmon-events) |
-| `installmon audit` | Verify SQLite database integrity and audit disk binaries | [Docs](docs/cli/reference.md#installmon-audit) |
-| `installmon export` | Export tracking records to JSON or JSON-Lines (`jsonl`) | [Docs](docs/cli/reference.md#installmon-export) |
-| `installmon daemon` | Run continuous monitoring daemon in foreground | [Docs](docs/cli/reference.md#installmon-daemon) |
-| `installmon service <ACTION>` | Manage background service lifecycle (setup, start, stop, enable) | [Docs](docs/cli/reference.md#installmon-service) |
-
----
-
-## 🛠️ Development & Verification
-
-Ensure you have Rust **1.80.0+** installed:
-
-```bash
-# Verify formatting, lints, and test suites
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-
-# Compile release binary
-cargo build --workspace --release
-```
-
-See the [Development & Contributing Guide](docs/development/contributing.md) for complete workflows.
-
----
-
-## 📄 License
-
-InstallMon is free software licensed under the **GNU General Public License Version 3 (GPL-3.0-only)**. See the [LICENSE](LICENSE) file for complete details.
+Licensed under [GPL-3.0-only](LICENSE).
