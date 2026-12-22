@@ -9,6 +9,9 @@ Run it as your regular user; it asks sudo only when system writes are needed.
 ## Choose an installation source
 
 Run `./install.sh` for numbered menus: action, installation source, then scope.
+These menus describe the current checkout. Installers bundled with earlier releases
+may show different prompts; use the current root script for this flow.
+
 The installer checks the current directory, its Git checkout, and the installer's
 own directory for an InstallMon checkout. A generic Cargo project does not count.
 
@@ -49,12 +52,15 @@ For all users:
 ./install.sh --source --system --yes
 ```
 
-Without flags, `./install.sh` opens a short interactive flow. Choose an action
-with `1` Install, `2` Update, `3` Uninstall, or `4` Exit. Choose scope with `1` User
-or `2` System. Confirmations accept `y`/`n` or `yes`/`no`, ignoring letter case.
-Press Enter to use the displayed default; invalid input asks again. In a checkout,
-source mode is the default. `scripts/install.sh` forwards to this installer; there
-is no second copy of the installation logic.
+Without flags, choose an action with `1` Install, `2` Update, `3` Uninstall, or
+`4` Exit. Install and Update then show the source menu described above, followed
+by scope: `1` User or `2` System. Uninstall skips source selection and asks which
+scope to remove. Confirmations accept `y`/`n` or `yes`/`no`, ignoring letter case.
+Press Enter to use the displayed default; invalid input asks again. The source
+menu defaults to a local build when a checkout is available.
+
+`scripts/install.sh` forwards to this installer; there is no second copy of the
+installation logic.
 
 ## From a published release
 
@@ -62,13 +68,21 @@ Download the installer so you can inspect it, then run it:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ankur3-101106/installmon/main/install.sh -o /tmp/installmon-install.sh
+bash /tmp/installmon-install.sh
+```
+
+For a release download without questions:
+
+```bash
 bash /tmp/installmon-install.sh --release --user --yes
 ```
 
-Outside a checkout, release mode is the default. Release installation needs Bash,
+Outside a checkout, choose `1` to download the release or `2` to cancel. With
+`--yes`, release mode is selected automatically. Release installation needs Bash,
 `curl`, `tar`, and `sha256sum`; it does not require Rust or Python. The installer
 selects the CPU architecture, tries GNU then static musl on a glibc host, and uses
-musl on a musl host. Older standalone asset names are also supported.
+musl on a musl host. It prefers a standalone executable before an archive for each
+libc variant. Older standalone asset names are also supported.
 
 The release **must** include `SHA256SUMS` with an exact entry for the selected
 asset. Missing, malformed, duplicate, or mismatched checksums cause failure before
@@ -79,12 +93,48 @@ identity; see [security](../reference/security.md).
 Pin a version to avoid querying the latest-release API:
 
 ```bash
-bash /tmp/installmon-install.sh --release --version v0.1.0 --user --yes
+bash /tmp/installmon-install.sh --release --version v0.2.0 --user --yes
 ```
 
 Published releases may have fewer commands than the current checkout. In particular,
 an old release may lack the current TUI or service support. Use `--source` from a
 checkout when you want the code you are developing.
+
+## Standalone binaries: no extraction needed
+
+The `v0.2.0` release also provides executables without `.tar.gz` or `.zip` extensions.
+Choose the matching CPU and libc variant:
+
+| Linux target | Standalone executable |
+| --- | --- |
+| x86_64 GNU | [Download](https://github.com/ankur3-101106/installmon/releases/download/v0.2.0/installmon-v0.2.0-x86_64-unknown-linux-gnu) |
+| x86_64 musl (static) | [Download](https://github.com/ankur3-101106/installmon/releases/download/v0.2.0/installmon-v0.2.0-x86_64-unknown-linux-musl) |
+| ARM64 GNU | [Download](https://github.com/ankur3-101106/installmon/releases/download/v0.2.0/installmon-v0.2.0-aarch64-unknown-linux-gnu) |
+| ARM64 musl (static) | [Download](https://github.com/ankur3-101106/installmon/releases/download/v0.2.0/installmon-v0.2.0-aarch64-unknown-linux-musl) |
+
+For example, download, verify, and run the x86_64 static binary:
+
+```bash
+curl -fL https://github.com/ankur3-101106/installmon/releases/download/v0.2.0/installmon-v0.2.0-x86_64-unknown-linux-musl -o installmon-v0.2.0-x86_64-unknown-linux-musl
+curl -fL https://github.com/ankur3-101106/installmon/releases/download/v0.2.0/SHA256SUMS -o SHA256SUMS
+sha256sum --ignore-missing --check SHA256SUMS
+chmod +x installmon-v0.2.0-x86_64-unknown-linux-musl
+./installmon-v0.2.0-x86_64-unknown-linux-musl --version
+./installmon-v0.2.0-x86_64-unknown-linux-musl tui
+```
+
+`--ignore-missing` checks the file you downloaded while skipping the other release
+assets. Stop if verification fails. Downloads need `chmod +x` before execution.
+You can run the binary from its current path, or use the current installer to
+install it atomically:
+
+```bash
+./install.sh --binary ./installmon-v0.2.0-x86_64-unknown-linux-musl --user --yes
+```
+
+The release installer prefers the standalone binary for each libc variant, then
+tries the corresponding archive. Installers bundled with earlier releases can
+still use the archives. Both formats remain covered by `SHA256SUMS`.
 
 ## Existing local binary or extracted archive
 
@@ -151,7 +201,33 @@ The installer reports when PATH selects another copy. It prints the exact instal
 path and does not edit your shell startup files. Add the chosen directory to PATH,
 or run that path directly.
 
+## Update an installation
+
+```bash
+./install.sh update
+```
+
+Choose the installation source and the same scope used for the existing binary.
+Use the same `--bin-dir` for a custom location. A source update builds the files
+currently in the checkout; it does not pull Git changes. A release update downloads
+the latest published version unless you supply `--version`.
+
+To skip prompts, select the source and scope explicitly:
+
+```bash
+./install.sh update --source --user --yes
+# Or update from the latest GitHub release:
+./install.sh update --release --user --yes
+```
+
+Add `--service` if you want monitoring configured or a reported running daemon
+restarted after replacement. Without it, replacing the binary does not restart
+background monitoring.
+
 ## Remove one installation
+
+In the interactive action menu, choose `3` Uninstall, select a scope, then confirm.
+Removal defaults to No. For removal without prompts:
 
 ```bash
 ./install.sh uninstall --user --yes

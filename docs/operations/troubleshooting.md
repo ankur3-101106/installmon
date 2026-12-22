@@ -5,16 +5,49 @@
 ## A new command is not recognized
 
 You may be running an older installed binary rather than the current checkout.
-Both may report `0.1.0`. Check the path and supported commands:
+Check the path, version, and supported commands:
 
 ```bash
 command -v installmon
+installmon --version
 installmon --help
 ./target/release/installmon --help
 ```
 
 Build and install using the [installation guide](../getting-started/installation.md).
 For a local test, use `cargo run --locked --bin installmon -- tui`.
+
+## The installer does not show a build option
+
+The build option appears only when the installer finds an InstallMon checkout.
+It checks your current directory, its Git root, and the directory containing the
+root installer. The checkout must contain the InstallMon workspace and CLI package;
+a generic Cargo project or an extracted release archive is not enough.
+
+Run `./install.sh` from the checkout, including from a nested directory in its Git
+repository. Outside a checkout, use the offered release download. Explicit
+`--source`, `--release`, `--version`, and `--binary` flags skip the source menu.
+The current source menu was added after the original `v0.2.0` release; its bundled
+installer has earlier prompts. Use the script from the current checkout or the
+`main` download shown in the [installation guide](../getting-started/installation.md).
+
+## The installer cannot build or find a compatible release
+
+A source build needs Rust 1.89 or newer, Cargo, Python 3, and a C compiler. If you
+prefer a prebuilt binary, select the GitHub release option in the source menu or
+pass `--release`.
+
+Release downloads support x86_64 and ARM64. On another architecture, use a source
+checkout and `--source` with a suitable host toolchain. On supported CPUs, the
+installer tries compatible GNU/musl assets. If no checksum-listed candidate can
+be downloaded and run, installation stops. A missing manifest or mismatched
+checksum also stops installation before replacement.
+Check the reported error, network access, and `TMPDIR`; downloaded binaries need
+an executable temporary directory. Do not disable checksum verification.
+
+The installer prints its destination and reports when PATH selects another copy.
+Use that full path or add its directory to PATH. See [compatibility](../reference/compatibility.md)
+and [installation](../getting-started/installation.md).
 
 ## Files are gone but inventory entries remain
 

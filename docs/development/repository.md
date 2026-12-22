@@ -26,6 +26,8 @@ databases, logs, or release archives in source control.
 | Colors and status styles | `crates/tui/src/ui/theme.rs` |
 | Visible shortcuts and help | `crates/tui/src/ui/shortcuts.rs` |
 | Screen content and reusable layout helpers | `crates/tui/src/ui/` |
+| Installer menus, source detection, and downloads | `install.sh` |
+| Installer interaction and packaging tests | `scripts/tests/test_install.py` |
 | End-to-end CLI/database tests | `crates/cli/tests/` |
 | TUI interaction and rendered-layout tests | `crates/tui/tests/` |
 

@@ -1,112 +1,167 @@
+<div align="center">
+
 # InstallMon
 
-InstallMon keeps a local inventory of Linux executables and records some software
-installation activity. It has a command-line interface and a terminal interface
-(TUI). Records are stored in SQLite on your machine.
+**Your Linux software inventory, in one terminal.**
 
-This is an early project. It can show that an executable was discovered or that an
-installer command was observed. It does **not yet reliably prove which command
-installed each file**. See [current limits](docs/reference/limitations.md).
+[![CI](https://github.com/ankur3-101106/installmon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ankur3-101106/installmon/actions/workflows/ci.yml)
+[![Linux](https://img.shields.io/badge/platform-Linux-1793D1?logo=linux&logoColor=white)](docs/reference/compatibility.md)
+[![Rust](https://img.shields.io/badge/Rust-1.89%2B-DEA584?logo=rust&logoColor=white)](docs/development/contributing.md)
+[![License](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 
-## Start here
+[Install](#installation) · [Download binaries](#standalone-binaries) · [Documentation](docs/README.md) · [Roadmap](docs/roadmap.md)
 
-From this checkout, with Linux and Rust 1.89 or newer:
+</div>
+
+InstallMon discovers Linux executables, keeps their inventory in a local SQLite
+database, and records software activity through a CLI and terminal interface.
+Browse what is present, investigate missing files, and review recorded events.
+
+![InstallMon terminal interface showing software inventory](docs/user-guide/images/tui-software.png)
+
+*Software view with sample records. [Explore the TUI and shortcuts →](docs/user-guide/tui.md)*
+
+> [!NOTE]
+> InstallMon is an early project. Discovery and activity records do not yet reliably
+> prove which command installed each file. [See current limits.](docs/reference/limitations.md)
+
+## What you can do
+
+| Task | Start here |
+| --- | --- |
+| Discover executables | `installmon scan` |
+| Browse and search inventory | `installmon tui` → Software (`2`) |
+| Find missing files | `installmon list --missing` |
+| Keep, relink, or forget a stale entry | Software → `m`, or `installmon software --help` |
+| Review activity | Sessions (`3`) and Events (`4`) |
+| Check inventory health | `installmon audit` |
+| Run continuous monitoring | `installmon daemon`, or Service (`6`) |
+
+The daemon uses `/proc` polling and inotify. eBPF, Linux Audit, and fanotify collectors
+are planned; capability probes do not activate them. Follow the [roadmap](docs/roadmap.md)
+for proposed work and completion criteria.
+
+## Installation
+
+### Use the numbered installer
+
+Download the script to inspect it, then run:
 
 ```bash
-cargo run --locked --bin installmon -- scan
-cargo run --locked --bin installmon -- tui
+curl -fsSL https://raw.githubusercontent.com/ankur3-101106/installmon/main/install.sh -o /tmp/installmon-install.sh
+bash /tmp/installmon-install.sh
 ```
 
-These commands use your normal inventory database. For an isolated trial:
+Already in this checkout? Run `./install.sh` instead.
+
+1. **Action:** install, update, uninstall, or exit.
+2. **Source:** build the detected checkout or download a GitHub release for your CPU.
+3. **Scope:** your user (`~/.local/bin`) or system (`/usr/local/bin`).
+4. **Confirm:** answer `y`/`n` or `yes`/`no`; Enter accepts the displayed default.
+
+The build choice appears when an InstallMon checkout is available. Otherwise,
+the installer offers a release download. Uninstall skips source selection.
+Background monitoring is opt-in and defaults to off.
+
+For installation without questions, run from a checkout:
+
+```bash
+./install.sh --source --user --yes   # Build the current checkout
+./install.sh --release --user --yes  # Download a published executable
+```
+
+Source builds need Linux, Rust **1.89+**, Cargo, Python 3, and a C compiler.
+Release downloads need Bash, `curl`, `tar`, and `sha256sum`, with no Rust toolchain.
+Use `--system` for a shared binary; add `--service` to configure or restart monitoring.
+
+[Installation, updates, and removal →](docs/getting-started/installation.md)
+
+### Standalone binaries
+
+Download an executable directly from **v0.2.0**. No archive extraction is needed.
+
+| Architecture | GNU / glibc | Static musl |
+| --- | --- | --- |
+| **x86_64** | [Download binary](https://github.com/ankur3-101106/installmon/releases/download/v0.2.0/installmon-v0.2.0-x86_64-unknown-linux-gnu) | [Download binary](https://github.com/ankur3-101106/installmon/releases/download/v0.2.0/installmon-v0.2.0-x86_64-unknown-linux-musl) |
+| **ARM64** | [Download binary](https://github.com/ankur3-101106/installmon/releases/download/v0.2.0/installmon-v0.2.0-aarch64-unknown-linux-gnu) | [Download binary](https://github.com/ankur3-101106/installmon/releases/download/v0.2.0/installmon-v0.2.0-aarch64-unknown-linux-musl) |
+
+Verify the download against [SHA256SUMS](https://github.com/ankur3-101106/installmon/releases/download/v0.2.0/SHA256SUMS),
+then run `chmod +x <filename>`. GNU builds need a compatible glibc; musl builds are
+static. [Download, verify, and run step by step →](docs/getting-started/installation.md#standalone-binaries-no-extraction-needed)
+
+The current installer has newer menus than the script bundled with `v0.2.0`.
+Published executables may have fewer commands than the checkout; check
+`installmon --version` and `installmon --help`.
+
+## First run
+
+```bash
+installmon scan
+installmon tui
+```
+
+These commands use your normal inventory. A scan records that an executable was
+found; it does not reconstruct past installations or start background monitoring.
+
+<details>
+<summary><strong>Try the checkout without installing</strong></summary>
+
+Use a separate database for an isolated trial:
 
 ```bash
 cargo run --locked --bin installmon -- --database /tmp/installmon-demo.db scan
 cargo run --locked --bin installmon -- --database /tmp/installmon-demo.db tui
 ```
 
-Scanning adds existing executables to the inventory. Continuous monitoring starts
-only when you run the daemon or set up its service.
+Keep the same database path across commands. `/tmp` is temporary; use a path in your
+home directory for records you want to keep.
 
-To build and install this checkout in one step:
+</details>
 
-```bash
-./install.sh --source --user --yes
-```
+## Terminal shortcuts
 
-Use `--system` for `/usr/local/bin`, or add `--service` to enable monitoring.
-The root installer also supports releases, local binaries, updates, and scoped
-removal. See the [installation guide](docs/getting-started/installation.md).
+Six views keep inventory, activity, health, and service actions together:
+**Overview · Software · Sessions · Events · Health · Service**.
 
-For first use, follow the [quick start](docs/getting-started/quickstart.md).
-An older installed binary may have fewer commands than this checkout. Check
-`installmon --version` and `installmon --help` when a command is missing.
-
-## What works today
-
-| Task | How |
+| Key | Action |
 | --- | --- |
-| Find existing executables | `installmon scan` or scan specific directories |
-| Browse and search inventory | `installmon tui`, then Software (`2`) |
-| Review missing paths | `installmon list --missing` |
-| Keep, relink, or forget a stale entry | Software → `m`, or `installmon software --help` |
-| Inspect recorded activity | Sessions and Events in the TUI, or the CLI |
-| Check the database and missing binaries | `installmon audit` |
-| Observe installer processes and selected directories | `installmon daemon` |
-| Manage background monitoring | Service (`6`) → `Enter`, or `installmon service` |
+| `1`–`6` / `Tab` | Choose a view |
+| `/` | Search inventory from any view |
+| `Enter` / `Esc` | Open details or review an action / return |
+| `g` / `G` | Jump to the first / last entry |
+| `PgUp` / `PgDn` | Scroll details |
+| `?` / `q` | Help / quit |
 
-The daemon uses `/proc` polling and inotify. eBPF, Linux Audit, and fanotify event
-collectors are planned. Kernel capability probes do not activate those collectors.
-The [roadmap](docs/roadmap.md) gives the implementation order and completion criteria.
+In Software, use `f` to filter missing entries, `s` to scan, and `m` to manage the
+selected entry. In Service, select an action and press `Enter` to review it;
+changes require confirmation. An **80 × 24** terminal is supported.
 
-## Terminal interface
-
-There are six views: Overview, Software, Sessions, Events, Health, and Service.
-The numbered sidebar stays in place, each category has its own color, and the
-command panel explains the current actions. [See the preview and key guide](docs/user-guide/tui.md).
-
-- `Tab` or `1`–`6`: choose a view.
-- `/`: search inventory from any category. In Software, `f` filters, `s` scans, `m` manages.
-- `g` / `G`: jump to the first / last entry or action.
-- `Enter`: open details; `Esc`: return. Details scroll with `PgUp` / `PgDn`.
-- In Service: select an action and press `Enter` to review it; `v` shows runtime details.
-  Changes require confirmation.
-- `?`: help for the current view. `q`: quit.
-
-An 80 × 24 terminal is supported. See the [TUI guide](docs/user-guide/tui.md).
+[Full TUI guide →](docs/user-guide/tui.md)
 
 ## Configuration
 
-There is no configuration file yet. Command flags select the database and scope;
-environment variables control standard data locations and logging. Watch roots and
-the polling interval are fixed in the daemon.
+Start in **user scope**, without `sudo` or `--system`. Running as root selects system
+scope. Use `installmon status --json` to check the actual database path.
 
-Start with **user scope**: run without `sudo` or `--system`. Running as root
-selects system scope automatically. Always check `installmon status --json` for
-the actual database path. See [configuration](docs/operations/configuration.md).
+There is no configuration file yet. Flags select the database and scope; environment
+variables control standard data locations and logging. Watch roots and polling
+intervals are fixed in the daemon.
 
-## Repository layout
+[Configuration and paths →](docs/operations/configuration.md)
 
-```text
-installmon/
-├── crates/
-│   ├── core/       Event types, provenance models, argument redaction
-│   ├── platform/   Linux detection, paths, background service management
-│   ├── database/   SQLite schema and data access
-│   ├── cli/        Command options, command handlers, monitoring daemon
-│   └── tui/        Application state, input handling, screen rendering
-├── docs/
-│   ├── getting-started/  First run and installation
-│   ├── user-guide/       Inventory and terminal workflows
-│   ├── operations/       Settings, services, backups, troubleshooting
-│   ├── reference/        Commands, storage, compatibility, limits
-│   └── development/      Source map, architecture, contribution workflow
-├── scripts/        Checks and release packaging
-├── install.sh      Interactive release installer
-├── Cargo.toml      Workspace settings
-├── Cargo.lock      Exact dependency versions
-├── COMMIT.md       Commit rules
-└── CONTRIBUTING.md Contributor entry point
-```
+## Documentation
+
+| Guide | What it covers |
+| --- | --- |
+| [Quick start](docs/getting-started/quickstart.md) | Installation and a first inventory scan |
+| [Inventory](docs/user-guide/inventory.md) | Missing files, relinking, and preserved history |
+| [Background monitoring](docs/operations/services.md) | Foreground, user, system, and standalone daemons |
+| [CLI reference](docs/reference/cli.md) | Commands, flags, and examples |
+| [Troubleshooting](docs/operations/troubleshooting.md) | Installation, scope, service, and database problems |
+| [Limits and privacy](docs/reference/limitations.md) | Incomplete behavior; see also [redaction](docs/reference/security.md) |
+| [Roadmap](docs/roadmap.md) | Priorities and completion criteria |
+
+[Browse all documentation →](docs/README.md)
 
 ## Development
 
@@ -114,11 +169,34 @@ installmon/
 ./scripts/check.sh
 ```
 
-This checks local documentation links, shell syntax, installer consistency, Rust
-formatting, Clippy, tests, the release build, and basic CLI behavior against a
-temporary database. See the [development guide](docs/development/contributing.md)
-and [source map](docs/development/repository.md).
+Checks cover documentation, shell syntax, installer fixtures, formatting, Clippy,
+Rust tests, release compilation, and CLI smoke tests using a temporary database.
+See the [development guide](docs/development/contributing.md) and [commit rules](COMMIT.md).
 
-[Documentation index](docs/README.md) · [Roadmap](docs/roadmap.md) · [Commit rules](COMMIT.md)
+<details>
+<summary><strong>Repository layout</strong></summary>
+
+```text
+installmon/
+├── crates/
+│   ├── core/       Event types, provenance models, argument redaction
+│   ├── platform/   Linux detection, paths, service management
+│   ├── database/   SQLite schema and data access
+│   ├── cli/        Commands and monitoring daemon
+│   └── tui/        Application state, input, screen rendering
+├── docs/           Guides, references, and roadmap
+├── scripts/        Checks, installer fixtures, and release packaging
+├── install.sh      Source/release installer with numbered menus
+├── Cargo.toml      Workspace settings
+├── Cargo.lock      Exact dependency versions
+├── COMMIT.md       Commit rules
+└── CONTRIBUTING.md Contributor entry point
+```
+
+[Source map and repository rules →](docs/development/repository.md)
+
+</details>
+
+---
 
 Licensed under [GPL-3.0-only](LICENSE).

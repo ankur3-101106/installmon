@@ -2,8 +2,33 @@
 
 [Documentation](../README.md) → Quick start
 
-You need Linux. To use this checkout, you also need Rust 1.89 or newer and a C
-compiler for bundled SQLite. The Rust toolchain file selects stable Rust.
+You need Linux. Choose a published binary if you do not want to install Rust.
+To build this checkout, use Rust 1.89 or newer and a C compiler for bundled SQLite.
+The Rust toolchain file selects stable Rust; the source installer also needs Python 3.
+
+## Install with numbered menus
+
+From a checkout, run:
+
+```bash
+./install.sh
+```
+
+Choose Install (`1`), then build this checkout (`1`) or download a GitHub release
+(`2`). Choose user scope (`1`) for `~/.local/bin`. Answer the monitoring and
+confirmation questions with `y`/`n`; press Enter for the displayed defaults.
+Monitoring defaults to off.
+
+Without a checkout, [download the installer](installation.md#from-a-published-release).
+It offers a release for your architecture instead of a local build. Follow the
+installed path or PATH instructions printed at the end, then try:
+
+```bash
+installmon --database /tmp/installmon-demo.db scan
+installmon --database /tmp/installmon-demo.db tui
+```
+
+You can also try the checkout without installing it, as shown below.
 
 ## 1. Try a local build
 

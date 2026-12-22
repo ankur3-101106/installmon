@@ -25,6 +25,27 @@ build. The project does not currently verify a universal minimum glibc or kernel
 version. The installer tests execution and can fall back to a musl asset when one
 is published. Do not infer runtime support from an archive filename alone.
 
+## Installer selection
+
+The installation source menu detects the CPU using `uname -m`:
+
+| Reported CPU | Release architecture |
+| --- | --- |
+| `x86_64` or `amd64` | `x86_64` |
+| `aarch64` or `arm64` | `aarch64` |
+
+On a glibc host, it tries GNU assets, then musl assets. On a musl host, it skips
+GNU. For each libc, it prefers a standalone executable, then its archive. Each
+candidate must be listed in `SHA256SUMS`, match its checksum, and
+run successfully before installation. Older standalone release asset names are
+also supported.
+
+On other architectures, the interactive menu offers a source build when an
+InstallMon checkout is available. Without one, release selection fails before
+downloading or replacing a binary. A successful source build still depends on the
+host toolchain and dependencies; it is not a claim of tested runtime support.
+See [installation choices](../getting-started/installation.md#choose-an-installation-source).
+
 ## Runtime environments
 
 | Environment | Considerations |

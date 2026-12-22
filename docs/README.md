@@ -6,7 +6,7 @@ installed binary may not include every command. Start with `installmon --help`.
 ## First use
 
 1. [Quick start](getting-started/quickstart.md): run a local build and see your inventory.
-2. [Installation](getting-started/installation.md): choose a user or system installation.
+2. [Installation](getting-started/installation.md): choose a checkout build or release download, then user or system scope.
 3. [TUI guide](user-guide/tui.md): navigate screens, search, and use action menus.
 4. [Inventory guide](user-guide/inventory.md): understand scans and handle missing files.
 
