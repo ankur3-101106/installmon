@@ -798,6 +798,67 @@ impl Database {
         Ok(())
     }
 
+    /// Insert or update an artifact for a `(session_id, path)` pair.
+    /// Keeps a `*:created` classification sticky when later modifications arrive
+    /// for the same file within the same session.
+    pub fn upsert_session_artifact(&self, art: &ArtifactRecord) -> DatabaseResult<Uuid> {
+        let conn = self.conn.lock().unwrap();
+        let path_str = art.path.to_string_lossy().to_string();
+        let session_str = art.session_id.to_string();
+
+        let existing: Option<(String, String)> = conn
+            .query_row(
+                "SELECT id, file_type FROM artifacts WHERE session_id = ?1 AND path = ?2 LIMIT 1",
+                params![session_str, path_str],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .ok();
+
+        if let Some((existing_id, existing_type)) = existing {
+            let file_type =
+                if existing_type.ends_with(":created") && !art.file_type.ends_with(":created") {
+                    existing_type
+                } else {
+                    art.file_type.clone()
+                };
+            conn.execute(
+                "UPDATE artifacts SET
+                    file_type = ?1,
+                    permissions = COALESCE(?2, permissions),
+                    size_bytes = COALESCE(?3, size_bytes),
+                    sha256 = COALESCE(?4, sha256)
+                 WHERE id = ?5",
+                params![
+                    file_type,
+                    art.permissions,
+                    art.size_bytes.map(|s| s as i64),
+                    art.sha256,
+                    existing_id,
+                ],
+            )?;
+            return Ok(Uuid::parse_str(&existing_id).unwrap_or(art.id));
+        }
+
+        conn.execute(
+            "INSERT INTO artifacts (
+                id, installation_id, session_id, path, file_type,
+                sha256, permissions, size_bytes, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                art.id.to_string(),
+                art.installation_id.map(|i| i.to_string()),
+                session_str,
+                path_str,
+                art.file_type,
+                art.sha256,
+                art.permissions,
+                art.size_bytes.map(|s| s as i64),
+                art.created_at.to_rfc3339(),
+            ],
+        )?;
+        Ok(art.id)
+    }
+
     pub fn get_artifacts_for_session(
         &self,
         session_id: Uuid,

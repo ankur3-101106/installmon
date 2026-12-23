@@ -8,6 +8,7 @@ use installmon_platform::database_path;
 pub mod commands;
 pub mod daemon;
 pub mod logging;
+pub mod tracker;
 
 mod args;
 pub use args::{Cli, Commands, ServiceAction, SoftwareAction};

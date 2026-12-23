@@ -7,12 +7,12 @@ Treat InstallMon as an early inventory and observation tool.
 
 | Area | What to expect today |
 | --- | --- |
-| Installation origins | The daemon creates sessions but does not reliably link installed files, installations, sources, and evidence |
-| Session completion | Daemon-created sessions are not automatically completed |
-| Process collection | Roughly 800 ms polling can miss short-lived commands; process/PID reuse handling is incomplete |
-| File coverage | Fixed, existing roots only; no recursive watches or watch configuration |
-| File event accuracy | The daemon infers create/modify from executable state instead of fully decoding the event mask; delete/rename collection is incomplete |
-| File actor | Inotify observations currently record the daemon PID; it is not proof of the process that changed the file |
+| Installation origins | For non-package-manager sessions (excluding `apt`, `apt-get`, `dpkg`, `pacman`, `dnf`, `yum`, `zypper`, `apk` and their descendants), the daemon records correlated created/edited files in `artifacts`, `evidence`, `events`, and session metadata; `installations` and `sources` rows are not yet automatically linked |
+| Session completion | Daemon-created sessions finalize as `completed` after tracked processes exit (plus a short grace period) or `interrupted` on daemon shutdown; exit codes are not observed |
+| Process collection | `/proc` polling (500 ms idle / 100 ms while a tracked session is active) can still miss very short-lived commands; start-time tracking guards against PID reuse |
+| File coverage | Fixed existing roots plus temporary dynamic watches (capped) for active session working directories, output hints, and newly created subdirectories; no persistent recursive watch configuration |
+| File event accuracy | Inotify masks are decoded for create, modify/close-write, attribute, and delete/move events; queue overflows are logged without full rescan recovery |
+| File actor | Inotify events record a process PID only when matched via `/proc/<pid>/fd`; otherwise `pid` is `0` with `actor_known: false` and `observer_pid` in metadata |
 | Backends | procfs and inotify are implemented; eBPF, Audit, and fanotify collectors are not |
 | Scope | Storage/watch selection, not a strict UID boundary |
 | Inventory identity | Scans match primarily by executable name; duplicate names at different paths may collapse |

@@ -63,7 +63,15 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
     if let Some(area) = details {
         if let Some(session) = app.sessions_list.get(app.selected_session) {
             let artifacts = match app.db.get_artifacts_for_session(session.id) {
-                Ok(items) if items.is_empty() => "None recorded.".into(),
+                Ok(items) if items.is_empty() => {
+                    if session.metadata.get("file_tracking_enabled")
+                        == Some(&serde_json::Value::Bool(false))
+                    {
+                        "Skipped (package manager is logged separately).".into()
+                    } else {
+                        "None recorded.".into()
+                    }
+                }
                 Ok(items) => items
                     .iter()
                     .map(|a| format!("{} ({})", a.path.display(), a.file_type))

@@ -9,6 +9,24 @@ pub fn execute(db: &Database, is_json: bool, limit: usize) -> Result<()> {
         let history: Vec<_> = sessions
             .iter()
             .map(|s| {
+                let tracking_enabled = s
+                    .metadata
+                    .get("file_tracking_enabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let files: Vec<_> = db
+                    .get_artifacts_for_session(s.id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|a| {
+                        json!({
+                            "path": a.path,
+                            "file_type": a.file_type,
+                            "size_bytes": a.size_bytes,
+                            "permissions": a.permissions,
+                        })
+                    })
+                    .collect();
                 json!({
                     "session_id": s.id,
                     "timestamp": s.started_at,
@@ -16,7 +34,9 @@ pub fn execute(db: &Database, is_json: bool, limit: usize) -> Result<()> {
                     "scope": s.scope.to_string(),
                     "classification": s.classification.to_string(),
                     "confidence": s.confidence.to_string(),
-                    "command": s.initiating_command
+                    "command": s.initiating_command,
+                    "file_tracking_enabled": tracking_enabled,
+                    "files": files
                 })
             })
             .collect();
@@ -53,6 +73,24 @@ pub fn execute(db: &Database, is_json: bool, limit: usize) -> Result<()> {
                 s.classification, s.confidence
             );
             println!("    Session ID    : {}", s.id);
+            let tracking_enabled = s
+                .metadata
+                .get("file_tracking_enabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            if !tracking_enabled {
+                println!("    Files         : excluded (package manager)");
+            } else {
+                let artifacts = db.get_artifacts_for_session(s.id).unwrap_or_default();
+                if artifacts.is_empty() {
+                    println!("    Files         : none recorded");
+                } else {
+                    println!("    Files ({})     :", artifacts.len());
+                    for art in artifacts {
+                        println!("      - [{}] {}", art.file_type, art.path.display());
+                    }
+                }
+            }
             println!();
         }
     }

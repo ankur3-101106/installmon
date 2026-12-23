@@ -1,27 +1,43 @@
 use anyhow::Result;
 use chrono::Utc;
-use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
+use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify, WatchDescriptor};
+use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-use installmon_core::event::{
-    CollectionConfidence, Event, EventType, MonitoringBackendType, ObservationKind,
-};
+use installmon_core::event::{CollectionConfidence, Event, MonitoringBackendType, ObservationKind};
 use installmon_core::provenance::{InstallationScope, WorkflowClassification};
 use installmon_core::sanitize::sanitize_arguments;
 use installmon_database::{Database, SessionRecord, SoftwareRecord};
-use installmon_platform::detect_platform_capabilities;
 use installmon_platform::service::{
     remove_daemon_heartbeat, write_daemon_heartbeat, DaemonHeartbeat,
 };
+use installmon_platform::{data_dir, detect_platform_capabilities};
+
+use crate::tracker::{
+    build_ignored_paths, classify_inotify_mask, is_excluded_package_manager, is_watchable_dir,
+    normalize_path, read_entry_metadata, read_proc_start_time, should_ignore_path,
+    CorrelationOutcome, FileChangeKind, FileTracker, ProcessRegistration, MAX_DYNAMIC_WATCHES,
+};
 
 static RUNNING: AtomicBool = AtomicBool::new(true);
+
+const WATCH_FLAGS: AddWatchFlags = AddWatchFlags::IN_CREATE
+    .union(AddWatchFlags::IN_MOVED_TO)
+    .union(AddWatchFlags::IN_MODIFY)
+    .union(AddWatchFlags::IN_CLOSE_WRITE)
+    .union(AddWatchFlags::IN_ATTRIB)
+    .union(AddWatchFlags::IN_DELETE)
+    .union(AddWatchFlags::IN_MOVED_FROM);
+
+const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(500);
+const ACTIVE_POLL_INTERVAL: Duration = Duration::from_millis(100);
+const SESSION_EXIT_GRACE_PERIOD: Duration = Duration::from_secs(2);
 
 extern "C" fn handle_signal(_: libc::c_int) {
     RUNNING.store(false, Ordering::SeqCst);
@@ -29,6 +45,7 @@ extern "C" fn handle_signal(_: libc::c_int) {
 
 /// Sets up standard Unix signal handling for graceful shutdown.
 fn setup_signals() {
+    RUNNING.store(true, Ordering::SeqCst);
     unsafe {
         libc::signal(libc::SIGINT, handle_signal as *const () as usize);
         libc::signal(libc::SIGTERM, handle_signal as *const () as usize);
@@ -38,16 +55,23 @@ fn setup_signals() {
 /// Continuous background daemon monitoring loop.
 pub fn run_daemon(is_system: bool, db: &Database) -> Result<()> {
     setup_signals();
-    tracing::info!(
-        "Starting InstallMon continuous background daemon (scope: {})",
-        if is_system { "system" } else { "user" }
-    );
+    let watched_dirs = default_watched_dirs(is_system);
+    run_daemon_loop(is_system, db, watched_dirs, &RUNNING, true)
+}
 
-    let pid = std::process::id();
-    let started_at = Utc::now();
-    let _caps = detect_platform_capabilities();
+/// Runs the monitoring loop with explicit watch roots and stop flag.
+/// Primarily useful for deterministic integration tests.
+pub fn run_daemon_with_stop(
+    is_system: bool,
+    db: &Database,
+    watched_dirs: Vec<PathBuf>,
+    running: &AtomicBool,
+    write_heartbeat: bool,
+) -> Result<()> {
+    run_daemon_loop(is_system, db, watched_dirs, running, write_heartbeat)
+}
 
-    // Determine watched directories
+fn default_watched_dirs(is_system: bool) -> Vec<PathBuf> {
     let mut watched_dirs = Vec::new();
     if is_system {
         for d in &[
@@ -77,20 +101,67 @@ pub fn run_daemon(is_system: bool, db: &Database) -> Result<()> {
             watched_dirs.push(usr_local);
         }
     }
+    watched_dirs
+}
+
+fn add_dynamic_watch(
+    inotify: &Inotify,
+    watch_map: &mut HashMap<WatchDescriptor, PathBuf>,
+    dir_to_wd: &mut HashMap<PathBuf, WatchDescriptor>,
+    static_dirs: &HashSet<PathBuf>,
+    tracker: &mut FileTracker,
+    session_id: Uuid,
+    dir: &Path,
+) {
+    let norm = normalize_path(dir);
+    if !is_watchable_dir(&norm) || static_dirs.contains(&norm) {
+        return;
+    }
+    if dir_to_wd.contains_key(&norm) {
+        tracker.record_dynamic_watch(session_id, norm);
+        return;
+    }
+    if tracker.dynamic_watch_count() >= MAX_DYNAMIC_WATCHES {
+        return;
+    }
+    if let Ok(wd) = inotify.add_watch(&norm, WATCH_FLAGS) {
+        tracing::debug!("Added dynamic session watch: {}", norm.display());
+        watch_map.insert(wd, norm.clone());
+        dir_to_wd.insert(norm.clone(), wd);
+        tracker.record_dynamic_watch(session_id, norm);
+    }
+}
+
+fn run_daemon_loop(
+    is_system: bool,
+    db: &Database,
+    watched_dirs: Vec<PathBuf>,
+    running: &AtomicBool,
+    write_heartbeat: bool,
+) -> Result<()> {
+    tracing::info!(
+        "Starting InstallMon continuous background daemon (scope: {})",
+        if is_system { "system" } else { "user" }
+    );
+
+    let pid = std::process::id();
+    let started_at = Utc::now();
+    let _caps = detect_platform_capabilities();
+
+    let static_dirs: HashSet<PathBuf> = watched_dirs.iter().map(|p| normalize_path(p)).collect();
 
     // Initialize Inotify instance
     let inotify_opt = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC).ok();
-    let mut watch_map = HashMap::new();
+    let mut watch_map: HashMap<WatchDescriptor, PathBuf> = HashMap::new();
+    let mut dir_to_wd: HashMap<PathBuf, WatchDescriptor> = HashMap::new();
 
     if let Some(ref inotify) = inotify_opt {
         for dir in &watched_dirs {
-            let watch_flags = AddWatchFlags::IN_CREATE
-                | AddWatchFlags::IN_MOVED_TO
-                | AddWatchFlags::IN_MODIFY
-                | AddWatchFlags::IN_ATTRIB;
-            if let Ok(wd) = inotify.add_watch(dir, watch_flags) {
-                watch_map.insert(wd, dir.clone());
-                tracing::debug!("Watching filesystem directory: {}", dir.display());
+            let norm = normalize_path(dir);
+            if let Ok(wd) = inotify.add_watch(&norm, WATCH_FLAGS) {
+                watch_map.insert(wd, norm.clone());
+                dir_to_wd.insert(norm.clone(), wd);
+                tracing::debug!("Watching filesystem directory: {}", norm.display());
             }
         }
     }
@@ -105,29 +176,34 @@ pub fn run_daemon(is_system: bool, db: &Database) -> Result<()> {
         .map(|p| p.to_string_lossy().to_string())
         .collect();
 
-    // Initial heartbeat
     let mut events_recorded: u64 = 0;
     let mut sessions_recorded: u64 = 0;
 
-    let heartbeat = DaemonHeartbeat {
-        pid,
-        started_at,
-        last_heartbeat: Utc::now(),
-        is_system,
-        events_recorded,
-        sessions_recorded,
-        active_backends: active_backends.clone(),
-        monitored_paths: monitored_paths_str.clone(),
-    };
-    let _ = write_daemon_heartbeat(is_system, &heartbeat);
+    if write_heartbeat {
+        let heartbeat = DaemonHeartbeat {
+            pid,
+            started_at,
+            last_heartbeat: Utc::now(),
+            is_system,
+            events_recorded,
+            sessions_recorded,
+            active_backends: active_backends.clone(),
+            monitored_paths: monitored_paths_str.clone(),
+        };
+        let _ = write_daemon_heartbeat(is_system, &heartbeat);
+    }
 
-    let mut seen_pids: HashSet<u32> = HashSet::new();
-    // Pre-populate with our own PID and existing system PIDs so we only catch new ones
-    seen_pids.insert(pid);
+    let ignored_paths = build_ignored_paths(db.path(), &data_dir(is_system));
+    let mut tracker = FileTracker::new(ignored_paths);
+
+    // Pre-populate with our own PID and existing PIDs (paired with start time) so we only
+    // track newly started commands and properly notice PID reuse.
+    let mut seen_pids: HashMap<u32, Option<u64>> = HashMap::new();
+    seen_pids.insert(pid, read_proc_start_time(pid));
     if let Ok(entries) = fs::read_dir("/proc") {
         for entry in entries.flatten() {
             if let Ok(p) = entry.file_name().to_string_lossy().parse::<u32>() {
-                seen_pids.insert(p);
+                seen_pids.insert(p, read_proc_start_time(p));
             }
         }
     }
@@ -136,74 +212,177 @@ pub fn run_daemon(is_system: bool, db: &Database) -> Result<()> {
 
     tracing::info!("InstallMon daemon initialized. Entering continuous observation loop.");
 
-    while RUNNING.load(Ordering::SeqCst) {
-        // 1. Filesystem events via inotify
-        if let Some(ref inotify) = inotify_opt {
-            if let Ok(events) = inotify.read_events() {
-                for ev in events {
-                    if let Some(dir) = watch_map.get(&ev.wd) {
-                        if let Some(name) = ev.name {
-                            let filename = name.to_string_lossy();
-                            let target_path = dir.join(&*filename);
+    while running.load(Ordering::SeqCst) {
+        // 1. Process inspection via /proc first so new sessions and dynamic watches are
+        //    registered before draining filesystem events.
+        if let Ok(entries) = fs::read_dir("/proc") {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Ok(proc_pid) = name.to_string_lossy().parse::<u32>() else {
+                    continue;
+                };
+                if proc_pid == pid {
+                    continue;
+                }
+                let start_time = read_proc_start_time(proc_pid);
+                if let Some(&prev_start) = seen_pids.get(&proc_pid) {
+                    if prev_start == start_time {
+                        continue;
+                    }
+                }
 
-                            if target_path.exists() {
-                                let is_exec = is_executable(&target_path);
-                                let event_type = if is_exec {
-                                    EventType::FileCreate
-                                } else {
-                                    EventType::FileModify
-                                };
+                let Some(proc) = inspect_process(proc_pid) else {
+                    continue;
+                };
+                seen_pids.insert(proc_pid, start_time);
 
-                                let event = Event {
-                                    id: Uuid::new_v4(),
-                                    timestamp: Utc::now(),
-                                    event_type,
-                                    pid,
-                                    ppid: None,
-                                    uid: unsafe { libc::getuid() },
-                                    euid: unsafe { libc::geteuid() },
-                                    executable_path: target_path.clone(),
-                                    arguments: Vec::new(),
-                                    working_directory: Some(dir.clone()),
-                                    target_path: Some(target_path.clone()),
-                                    destination_path: None,
-                                    backend: MonitoringBackendType::Inotify,
-                                    confidence: CollectionConfidence::High,
-                                    observation_kind: ObservationKind::Direct,
-                                    session_id: None,
-                                    metadata: serde_json::json!({
-                                        "monitored_dir": dir.to_string_lossy(),
-                                        "is_executable": is_exec,
-                                    }),
-                                };
+                match tracker.check_parent(
+                    proc_pid,
+                    proc.ppid,
+                    &proc.comm,
+                    &proc.cmdline,
+                    proc.cwd.as_deref(),
+                    start_time,
+                ) {
+                    ProcessRegistration::ExcludedDescendant => {
+                        tracing::debug!(
+                            "Skipping file tracking for package manager child [PID: {}]: {}",
+                            proc_pid,
+                            proc.comm
+                        );
+                        continue;
+                    }
+                    ProcessRegistration::AttachedToSession {
+                        session_id,
+                        new_watch_dirs,
+                    } => {
+                        if let Some(ref inotify) = inotify_opt {
+                            for dir in &new_watch_dirs {
+                                add_dynamic_watch(
+                                    inotify,
+                                    &mut watch_map,
+                                    &mut dir_to_wd,
+                                    &static_dirs,
+                                    &mut tracker,
+                                    session_id,
+                                    dir,
+                                );
+                            }
+                        }
+                        continue;
+                    }
+                    ProcessRegistration::NewRoot => {}
+                }
 
-                                if let Err(e) = db.insert_event(&event) {
-                                    tracing::error!("Failed to record inotify event: {}", e);
-                                } else {
-                                    events_recorded += 1;
-                                }
+                if let Some((classification, category)) =
+                    classify_installer_comm(&proc.comm, &proc.cmdline)
+                {
+                    let excluded = is_excluded_package_manager(category);
+                    tracing::info!(
+                        "Detected installer process [PID: {}]: {} ({:?}, file_tracking: {})",
+                        proc_pid,
+                        proc.comm,
+                        classification,
+                        !excluded
+                    );
 
-                                // Auto-register new executable software in bin directories
-                                if is_exec && dir.ends_with("bin") {
-                                    let sw_name = filename.to_string();
-                                    if let Ok(None) = db.get_software_by_name(&sw_name) {
-                                        let sw = SoftwareRecord {
-                                            id: Uuid::new_v4(),
-                                            name: sw_name.clone(),
-                                            display_name: Some(sw_name),
-                                            primary_binary_path: Some(target_path),
-                                            scope: if is_system {
-                                                InstallationScope::System
-                                            } else {
-                                                InstallationScope::User
-                                            },
-                                            discovered_at: Utc::now(),
-                                            last_seen_at: Utc::now(),
-                                            metadata: serde_json::json!({ "source": "daemon_inotify_watch" }),
-                                        };
-                                        let _ = db.insert_software(&sw);
-                                    }
-                                }
+                    let sanitized_args = sanitize_arguments(&proc.cmdline);
+                    let exe_path = PathBuf::from(
+                        proc.cmdline
+                            .first()
+                            .cloned()
+                            .unwrap_or_else(|| proc.comm.clone()),
+                    );
+
+                    let mut metadata = json!({
+                        "ppid": proc.ppid,
+                        "cwd": proc.cwd.as_ref().map(|p| p.to_string_lossy().to_string()),
+                        "category": category,
+                        "observed_by": "daemon_procfs",
+                        "file_tracking_enabled": !excluded,
+                    });
+                    if excluded {
+                        if let Some(obj) = metadata.as_object_mut() {
+                            obj.insert(
+                                "file_tracking_skip_reason".into(),
+                                json!("package_manager_excluded"),
+                            );
+                        }
+                    }
+
+                    let session_id = Uuid::new_v4();
+                    let session = SessionRecord {
+                        id: session_id,
+                        started_at: Utc::now(),
+                        completed_at: None,
+                        status: "active".to_string(),
+                        scope: if proc.euid == 0 {
+                            InstallationScope::System
+                        } else {
+                            InstallationScope::User
+                        },
+                        root_pid: Some(proc_pid),
+                        initiating_command: Some(sanitized_args.join(" ")),
+                        classification,
+                        confidence: CollectionConfidence::High,
+                        installer_identity: Some(proc.comm.clone()),
+                        metadata,
+                    };
+                    if let Ok(()) = db.insert_session(&session) {
+                        sessions_recorded += 1;
+                    }
+
+                    let event = Event {
+                        id: Uuid::new_v4(),
+                        timestamp: Utc::now(),
+                        event_type: installmon_core::event::EventType::ProcessExec,
+                        pid: proc_pid,
+                        ppid: proc.ppid,
+                        uid: proc.uid,
+                        euid: proc.euid,
+                        executable_path: exe_path,
+                        arguments: sanitized_args,
+                        working_directory: proc.cwd.clone(),
+                        target_path: None,
+                        destination_path: None,
+                        backend: MonitoringBackendType::Procfs,
+                        confidence: CollectionConfidence::High,
+                        observation_kind: ObservationKind::Direct,
+                        session_id: Some(session_id),
+                        metadata: json!({
+                            "comm": proc.comm,
+                            "category": category,
+                            "classification": classification.to_string(),
+                            "file_tracking_enabled": !excluded,
+                        }),
+                    };
+                    if let Ok(()) = db.insert_event(&event) {
+                        events_recorded += 1;
+                    }
+
+                    if excluded {
+                        tracker.register_excluded_package_manager(proc_pid, start_time);
+                    } else {
+                        let watch_candidates = tracker.register_tracked_session(
+                            session,
+                            category,
+                            proc_pid,
+                            start_time,
+                            &proc.comm,
+                            &proc.cmdline,
+                            proc.cwd,
+                        );
+                        if let Some(ref inotify) = inotify_opt {
+                            for dir in &watch_candidates {
+                                add_dynamic_watch(
+                                    inotify,
+                                    &mut watch_map,
+                                    &mut dir_to_wd,
+                                    &static_dirs,
+                                    &mut tracker,
+                                    session_id,
+                                    dir,
+                                );
                             }
                         }
                     }
@@ -211,102 +390,221 @@ pub fn run_daemon(is_system: bool, db: &Database) -> Result<()> {
             }
         }
 
-        // 2. Process inspection via /proc
-        if let Ok(entries) = fs::read_dir("/proc") {
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                if let Ok(proc_pid) = name.to_string_lossy().parse::<u32>() {
-                    if seen_pids.contains(&proc_pid) {
+        // 2. Filesystem events via inotify
+        if let Some(ref inotify) = inotify_opt {
+            if let Ok(events) = inotify.read_events() {
+                let fd_targets = if tracker.has_active_sessions() {
+                    tracker.collect_open_fd_targets()
+                } else {
+                    HashMap::new()
+                };
+
+                for ev in events {
+                    if ev.mask.contains(AddWatchFlags::IN_Q_OVERFLOW) {
+                        tracing::warn!("inotify event queue overflowed; some file changes may have been missed");
                         continue;
                     }
-                    seen_pids.insert(proc_pid);
+                    if ev.mask.contains(AddWatchFlags::IN_IGNORED) {
+                        if let Some(removed_dir) = watch_map.remove(&ev.wd) {
+                            dir_to_wd.remove(&removed_dir);
+                        }
+                        continue;
+                    }
 
-                    // Inspect this new process
-                    if let Some(proc) = inspect_process(proc_pid) {
-                        if let Some((classification, category)) =
-                            classify_installer_comm(&proc.comm, &proc.cmdline)
-                        {
-                            tracing::info!(
-                                "Detected installer process [PID: {}]: {} ({:?})",
-                                proc_pid,
-                                proc.comm,
-                                classification
-                            );
+                    let Some(dir) = watch_map.get(&ev.wd).cloned() else {
+                        continue;
+                    };
+                    let Some(name) = ev.name else {
+                        continue;
+                    };
+                    let Some(change_kind) = classify_inotify_mask(ev.mask) else {
+                        continue;
+                    };
 
-                            let sanitized_args = sanitize_arguments(&proc.cmdline);
-                            let exe_path = PathBuf::from(
-                                proc.cmdline.first().cloned().unwrap_or(proc.comm.clone()),
-                            );
+                    let filename = name.to_string_lossy();
+                    let target_path = normalize_path(&dir.join(&*filename));
+                    if should_ignore_path(&target_path, &tracker.ignored_paths) {
+                        continue;
+                    }
 
-                            // Create an installation session
-                            let session_id = Uuid::new_v4();
-                            let session = SessionRecord {
-                                id: session_id,
-                                started_at: Utc::now(),
-                                completed_at: None,
-                                status: "active".to_string(),
-                                scope: if proc.euid == 0 {
-                                    InstallationScope::System
-                                } else {
-                                    InstallationScope::User
-                                },
-                                root_pid: Some(proc_pid),
-                                initiating_command: Some(sanitized_args.join(" ")),
-                                classification,
-                                confidence: CollectionConfidence::High,
-                                installer_identity: Some(proc.comm.clone()),
-                                metadata: serde_json::json!({
-                                    "ppid": proc.ppid,
-                                    "cwd": proc.cwd.as_ref().map(|p| p.to_string_lossy().to_string()),
-                                    "category": category,
-                                    "observed_by": "daemon_procfs",
-                                }),
-                            };
-                            if let Ok(()) = db.insert_session(&session) {
-                                sessions_recorded += 1;
+                    let is_static_root = static_dirs.contains(&dir);
+                    let meta = if change_kind == FileChangeKind::Deleted {
+                        Default::default()
+                    } else {
+                        read_entry_metadata(&target_path)
+                    };
+
+                    let is_exec = meta.is_executable;
+                    match tracker.correlate_file_change(&target_path, is_static_root, &fd_targets) {
+                        CorrelationOutcome::Matched {
+                            session_id,
+                            matched_pid,
+                            attribution,
+                            confidence,
+                            observation_kind,
+                        } => {
+                            if tracker.record_session_file_change(
+                                db,
+                                session_id,
+                                &target_path,
+                                change_kind,
+                                &meta,
+                                matched_pid,
+                                attribution,
+                                confidence,
+                                observation_kind,
+                                pid,
+                                Some(&dir),
+                            ) {
+                                events_recorded += 1;
                             }
 
-                            // Record ProcessExec event
+                            // Dynamically watch newly created subdirectories within a tracked
+                            // session so nested writes (e.g. tar/git/make) are captured.
+                            if change_kind == FileChangeKind::Created && meta.entry_kind == "dir" {
+                                add_dynamic_watch(
+                                    inotify,
+                                    &mut watch_map,
+                                    &mut dir_to_wd,
+                                    &static_dirs,
+                                    &mut tracker,
+                                    session_id,
+                                    &target_path,
+                                );
+                            }
+                        }
+                        CorrelationOutcome::Ambiguous {
+                            candidate_session_ids,
+                        } => {
                             let event = Event {
                                 id: Uuid::new_v4(),
                                 timestamp: Utc::now(),
-                                event_type: EventType::ProcessExec,
-                                pid: proc_pid,
-                                ppid: proc.ppid,
-                                uid: proc.uid,
-                                euid: proc.euid,
-                                executable_path: exe_path,
-                                arguments: sanitized_args,
-                                working_directory: proc.cwd,
-                                target_path: None,
+                                event_type: change_kind.event_type(),
+                                pid: 0,
+                                ppid: None,
+                                uid: unsafe { libc::getuid() },
+                                euid: unsafe { libc::geteuid() },
+                                executable_path: target_path.clone(),
+                                arguments: Vec::new(),
+                                working_directory: Some(dir.clone()),
+                                target_path: Some(target_path.clone()),
                                 destination_path: None,
-                                backend: MonitoringBackendType::Procfs,
-                                confidence: CollectionConfidence::High,
-                                observation_kind: ObservationKind::Direct,
-                                session_id: Some(session_id),
-                                metadata: serde_json::json!({
-                                    "comm": proc.comm,
-                                    "category": category,
-                                    "classification": classification.to_string(),
+                                backend: MonitoringBackendType::Inotify,
+                                confidence: CollectionConfidence::Low,
+                                observation_kind: ObservationKind::Inferred,
+                                session_id: None,
+                                metadata: json!({
+                                    "monitored_dir": dir.to_string_lossy(),
+                                    "change_kind": change_kind.as_str(),
+                                    "entry_kind": meta.entry_kind,
+                                    "is_executable": is_exec,
+                                    "actor_known": false,
+                                    "observer_pid": pid,
+                                    "attribution_method": "ambiguous_concurrent_sessions",
+                                    "candidate_sessions": candidate_session_ids,
                                 }),
                             };
-
-                            if let Ok(()) = db.insert_event(&event) {
+                            if let Err(e) = db.insert_event(&event) {
+                                tracing::error!("Failed to record inotify event: {}", e);
+                            } else {
+                                events_recorded += 1;
+                            }
+                        }
+                        CorrelationOutcome::Unmatched {
+                            excluded_pkg_mgr_active,
+                        } => {
+                            let mut metadata = json!({
+                                "monitored_dir": dir.to_string_lossy(),
+                                "change_kind": change_kind.as_str(),
+                                "entry_kind": meta.entry_kind,
+                                "is_executable": is_exec,
+                                "actor_known": false,
+                                "observer_pid": pid,
+                            });
+                            if excluded_pkg_mgr_active {
+                                if let Some(obj) = metadata.as_object_mut() {
+                                    obj.insert(
+                                        "file_tracking_skip_reason".into(),
+                                        json!("package_manager_excluded"),
+                                    );
+                                }
+                            }
+                            let event = Event {
+                                id: Uuid::new_v4(),
+                                timestamp: Utc::now(),
+                                event_type: change_kind.event_type(),
+                                pid: 0,
+                                ppid: None,
+                                uid: unsafe { libc::getuid() },
+                                euid: unsafe { libc::geteuid() },
+                                executable_path: target_path.clone(),
+                                arguments: Vec::new(),
+                                working_directory: Some(dir.clone()),
+                                target_path: Some(target_path.clone()),
+                                destination_path: None,
+                                backend: MonitoringBackendType::Inotify,
+                                confidence: CollectionConfidence::High,
+                                observation_kind: ObservationKind::Direct,
+                                session_id: None,
+                                metadata,
+                            };
+                            if let Err(e) = db.insert_event(&event) {
+                                tracing::error!("Failed to record inotify event: {}", e);
+                            } else {
                                 events_recorded += 1;
                             }
                         }
                     }
+
+                    // Auto-register new executable software in bin directories
+                    if change_kind == FileChangeKind::Created && is_exec && dir.ends_with("bin") {
+                        let sw_name = filename.to_string();
+                        if let Ok(None) = db.get_software_by_name(&sw_name) {
+                            let sw = SoftwareRecord {
+                                id: Uuid::new_v4(),
+                                name: sw_name.clone(),
+                                display_name: Some(sw_name),
+                                primary_binary_path: Some(target_path),
+                                scope: if is_system {
+                                    InstallationScope::System
+                                } else {
+                                    InstallationScope::User
+                                },
+                                discovered_at: Utc::now(),
+                                last_seen_at: Utc::now(),
+                                metadata: json!({ "source": "daemon_inotify_watch" }),
+                            };
+                            let _ = db.insert_software(&sw);
+                        }
+                    }
                 }
             }
         }
 
-        // Keep seen_pids set bounded
-        if seen_pids.len() > 10_000 {
-            seen_pids.retain(|p| Path::new(&format!("/proc/{}", p)).exists());
+        // 3. Reconcile exited sessions, flush tracked file summaries, and release unused watches
+        let (extra_events, releasable_dirs) =
+            tracker.reconcile_processes(db, SESSION_EXIT_GRACE_PERIOD, pid);
+        events_recorded += extra_events;
+        tracker.flush_dirty_sessions(db);
+
+        if let Some(ref inotify) = inotify_opt {
+            for dir in releasable_dirs {
+                if !static_dirs.contains(&dir) {
+                    if let Some(wd) = dir_to_wd.remove(&dir) {
+                        watch_map.remove(&wd);
+                        let _ = inotify.rm_watch(wd);
+                    }
+                }
+            }
         }
 
-        // 3. Heartbeat update every 2 seconds
-        if last_heartbeat_time.elapsed() >= Duration::from_secs(2) {
+        // Keep seen_pids map bounded
+        if seen_pids.len() > 10_000 {
+            seen_pids.retain(|p, _| Path::new(&format!("/proc/{}", p)).exists());
+        }
+
+        // 4. Heartbeat update every 2 seconds
+        if write_heartbeat && last_heartbeat_time.elapsed() >= Duration::from_secs(2) {
             let hb = DaemonHeartbeat {
                 pid,
                 started_at,
@@ -321,21 +619,20 @@ pub fn run_daemon(is_system: bool, db: &Database) -> Result<()> {
             last_heartbeat_time = Instant::now();
         }
 
-        thread::sleep(Duration::from_millis(800));
+        let sleep_dur = if tracker.has_active_sessions() {
+            ACTIVE_POLL_INTERVAL
+        } else {
+            IDLE_POLL_INTERVAL
+        };
+        thread::sleep(sleep_dur);
     }
 
     tracing::info!("InstallMon daemon stopping gracefully.");
-    remove_daemon_heartbeat(is_system);
-    Ok(())
-}
-
-/// Checks if a file is an executable binary or script.
-fn is_executable(path: &Path) -> bool {
-    if let Ok(meta) = path.metadata() {
-        meta.is_file() && (meta.permissions().mode() & 0o111 != 0)
-    } else {
-        false
+    tracker.finalize_all_on_shutdown(db);
+    if write_heartbeat {
+        remove_daemon_heartbeat(is_system);
     }
+    Ok(())
 }
 
 struct ParsedProcess {
@@ -399,7 +696,7 @@ fn inspect_process(pid: u32) -> Option<ParsedProcess> {
 }
 
 /// Classifies whether a process is an installation workflow based on comm and cmdline.
-fn classify_installer_comm(
+pub fn classify_installer_comm(
     comm: &str,
     cmdline: &[String],
 ) -> Option<(WorkflowClassification, &'static str)> {
@@ -411,7 +708,7 @@ fn classify_installer_comm(
         return Some((WorkflowClassification::KnownWorkflow, "direct_download"));
     }
 
-    // 2. Package Managers
+    // 2. Package Managers (logged by the package manager itself; excluded from file tracking)
     if matches!(
         comm_lower.as_str(),
         "apt" | "apt-get" | "dpkg" | "pacman" | "dnf" | "yum" | "zypper" | "apk"
